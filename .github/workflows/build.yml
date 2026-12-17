@@ -2,7 +2,7 @@ name: build installers
 on: [push, workflow_dispatch]
 jobs:
   macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Build universal plugins and .pkg installer
