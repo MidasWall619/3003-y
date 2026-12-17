@@ -1,0 +1,25 @@
+name: build installers
+on: [push, workflow_dispatch]
+jobs:
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build universal plugins and .pkg installer
+        run: ./packaging/build_mac_installer.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 3003-y-mac-installer
+          path: dist/*.pkg
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -B build
+      - run: cmake --build build --config Release -j 4
+      - name: Build installer
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\windows_installer.iss'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 3003-y-windows-installer
+          path: dist/*.exe
