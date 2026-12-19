@@ -118,3 +118,23 @@ def test_decoder_matches_independent_reference_fuzz():
             if rnd.random() < 0.5:
                 data[k * 9] = (rnd.randint(9, 15) << 4) | (rnd.randint(2, 3) << 2) | (data[k * 9] & 3)
         assert list(brr.decode(bytes(data))) == _ref_decode(bytes(data))
+
+
+@pytest.mark.skipif(brr._brrenc is None, reason="C encoder not built")
+@pytest.mark.parametrize("seed", range(6))
+def test_c_encoder_is_bit_exact_with_python(seed):
+    rng = np.random.default_rng(seed)
+    kinds = [dict(), dict(filters=(2, 3), min_range=6), dict(allow_overflow=True),
+             dict(filters=(1,), max_range=4, first_block_filter0=False), dict(min_range=10, allow_overflow=True),
+             dict(filters=(3,), min_range=3)]
+    for kw in kinds:
+        x = rng.uniform(-1, 1, 160 * 16) * rng.uniform(0.1, 1.2)
+        x[: 320] = np.sin(np.arange(320) * 0.3)          # some smooth material too
+        ls = 16 * int(rng.integers(0, 100)) if seed % 2 else None
+        try:
+            brr._force_python = True
+            a = brr.encode(np.clip(x, -1, 1), loop_start=ls, **kw)
+        finally:
+            brr._force_python = False
+        b = brr.encode(np.clip(x, -1, 1), loop_start=ls, **kw)
+        assert a == b, kw

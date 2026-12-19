@@ -27,6 +27,8 @@ class Slot:
     source: str = ""
     adsr: list[int] | None = None     # [attack, decay, sustain_level, sustain_time] (0-127)
     pitch_env: list[int] | None = None  # [attack, decay, amount] (0-127)
+    group: str | None = None          # e.g. "grains:pad" — a set the plug-in scans as one instrument
+    group_index: int | None = None    # position within the group
 
     @classmethod
     def make(cls, slot: int, name: str, brr_data: bytes, loop_block: int | None, root: float,
@@ -68,6 +70,23 @@ class Session:
         self.remove(slot.slot)
         self.slots.append(slot)
         self.slots.sort(key=lambda s: s.slot)
+
+    def groups(self) -> dict[str, list[Slot]]:
+        out: dict[str, list[Slot]] = {}
+        for s in self.slots:
+            if s.group:
+                out.setdefault(s.group, []).append(s)
+        for g in out.values():
+            g.sort(key=lambda s: (s.group_index if s.group_index is not None else 0, s.slot))
+        return out
+
+    def free_run(self, count: int, start: int = 0) -> int:
+        """First slot of `count` consecutive free slots at or after `start`."""
+        used = {s.slot for s in self.slots}
+        for a in range(start, 257 - count):
+            if all(i not in used for i in range(a, a + count)):
+                return a
+        raise SessionError(f"no run of {count} free slots")
 
     def remove(self, slot: int) -> bool:
         before = len(self.slots)

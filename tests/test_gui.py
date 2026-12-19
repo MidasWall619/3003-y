@@ -210,3 +210,39 @@ class _NullPlayer:
 
     def stop(self):
         pass
+
+
+def test_sound_lab_every_mode(app, tmp_path):
+    from smpak.gui.lab_dialog import SoundLabDialog
+    s = Session()
+    d = SoundLabDialog(s, p := _NullPlayer())
+    d.load_wav(bass_wav(tmp_path / "b.wav"))
+    d.secs.setValue(3)
+
+    def run(setup):
+        setup()
+        d.render()
+        wait_until(app, lambda: d.worker is None, 120)
+        assert p.last is not None and np.isfinite(p.last).all()
+        return d.b_add.isEnabled()
+
+    assert run(lambda: (d.tabs.setCurrentIndex(0), d.st_grain.setChecked(True), d.g_speed.setValue(0.0)))
+    slots, group = d.result
+    assert len(slots) > 4 and group.startswith("grains:")
+    # frozen preview holds steady
+    lv = [np.abs(p.last[i:i + 3000]).max() for i in range(16000, 90000, 15000)]
+    assert max(lv) - min(lv) < 0.05
+    assert run(lambda: (d.st_tex.setChecked(True), d.t_factor.setValue(100)))
+    for mode in range(4):
+        assert run(lambda m=mode: (d.tabs.setCurrentIndex(1), d.c_mode.setCurrentIndex(m), d.c_pass.setValue(6)))
+    for corrode in (False, True):
+        assert not run(lambda c=corrode: (d.tabs.setCurrentIndex(2), d.e_corrode.setChecked(c)))  # live effect
+    # grains go into the session as one group of consecutive slots
+    run(lambda: (d.tabs.setCurrentIndex(0), d.st_grain.setChecked(True)))
+    d._add()
+    sl = d.result_slots
+    assert [x.slot for x in sl] == list(range(sl[0].slot, sl[0].slot + len(sl)))
+    assert {x.group for x in sl} == {sl[0].group} and [x.group_index for x in sl] == list(range(len(sl)))
+    for x in sl:
+        s.put(x)
+    s.plan()       # fits

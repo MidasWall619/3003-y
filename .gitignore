@@ -8,3 +8,5 @@ dist/
 *.wav
 *.spc
 *.syx
+*.so
+*.pyd

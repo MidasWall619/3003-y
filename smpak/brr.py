@@ -12,6 +12,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
+try:                                   # optional C fast path (bit-exact twin of _encode_python)
+    from . import _brrenc
+except ImportError:                    # pragma: no cover - depends on the build
+    _brrenc = None
+
 BLOCK_SAMPLES = 16
 BLOCK_BYTES = 9
 FLAG_END = 0x01
@@ -122,9 +127,10 @@ def _nibble_value(n, r):
     return (n << r) >> 1
 
 
-def _encode_block(x: np.ndarray, p1: int, p2: int, allowed_filters: tuple[int, ...]):
+def _encode_block(x: np.ndarray, p1: int, p2: int, allowed_filters: tuple[int, ...],
+                  min_range: int = 0, max_range: int = 12, allow_overflow: bool = False):
     """Pick the best (filter, range, nibbles) for 16 int16 samples given decoder history."""
-    mask = np.isin(_CF, allowed_filters)
+    mask = np.isin(_CF, allowed_filters) & (_CR >= min_range) & (_CR <= max_range)
     filt, rng = _CF[mask], _CR[mask]
     k = len(filt)
     P1 = np.full(k, p1, dtype=np.int64)
@@ -147,7 +153,11 @@ def _encode_block(x: np.ndarray, p1: int, p2: int, allowed_filters: tuple[int, .
             s = _nibble_value(n, rng) + pred
             s = np.clip(s, -32768, 32767)
             overflow = (s > 16383) | (s < -16384)   # would wrap when doubled
-            out = s * 2
+            if allow_overflow:                       # keep the hardware's wrap-around glitch
+                out = ((s * 2 + 32768) & 0xFFFF) - 32768
+                overflow = np.zeros_like(overflow)
+            else:
+                out = s * 2
             e = (out - target) ** 2 + np.where(overflow, 1 << 40, 0)
             if best_e is None:
                 best_s, best_e, best_n = out, e, n
@@ -166,11 +176,16 @@ def _encode_block(x: np.ndarray, p1: int, p2: int, allowed_filters: tuple[int, .
 
 
 def encode(pcm, loop_start: int | None = None, first_block_filter0: bool = True,
-           stable_loop: bool = True) -> tuple[bytes, int | None]:
+           stable_loop: bool = True, filters: tuple[int, ...] = (0, 1, 2, 3), min_range: int = 0,
+           max_range: int = 12, allow_overflow: bool = False) -> tuple[bytes, int | None]:
     """Encode int16 PCM (length must be a multiple of 16) to BRR.
 
     loop_start: sample index of the loop start (multiple of 16) — the loop runs
     to the end of the data. Returns (brr_bytes, loop_block_index).
+
+    Sound-design knobs: `filters` restricts the predictor filters (forcing 2/3 adds
+    resonant artefacts), `min_range` forces coarse quantisation (bit-crush), and
+    `allow_overflow` lets the S-DSP's 15-bit wrap-around glitches through.
     """
     x = np.asarray(pcm)
     if x.dtype.kind == "f":
@@ -184,16 +199,25 @@ def encode(pcm, loop_start: int | None = None, first_block_filter0: bool = True,
         if loop_start % BLOCK_SAMPLES or not 0 <= loop_start < n:
             raise BRRError("loop start must be a multiple of 16 inside the sample")
         loop_block = loop_start // BLOCK_SAMPLES
+    filters = tuple(filters)
+    if _brrenc is not None and not _force_python:
+        mask = sum(1 << f for f in filters)
+        data = _brrenc.encode(np.clip(x, -32768, 32767).astype("<i2").tobytes(),
+                              -1 if loop_block is None else loop_block, bool(first_block_filter0),
+                              bool(stable_loop), mask, min_range, max_range, bool(allow_overflow))
+        return data, loop_block
     nblocks = n // BLOCK_SAMPLES
     out = bytearray()
     p1 = p2 = 0
     for b in range(nblocks):
-        allowed = (0, 1, 2, 3)
+        allowed = tuple(filters)
         if (b == 0 and first_block_filter0) or (b == loop_block and stable_loop):
             # Filter 0 has no history dependence: identical output whether the
             # block is reached from key-on, from the previous block, or by looping.
             allowed = (0,)
-        filt, rng, nibs = _encode_block(x[b * 16:(b + 1) * 16], p1, p2, allowed)
+        filt, rng, nibs = _encode_block(x[b * 16:(b + 1) * 16], p1, p2, allowed,
+                                        min_range if allowed != (0,) else min(min_range, 12), max_range,
+                                        allow_overflow)
         flags = 0
         if b == nblocks - 1:
             flags |= FLAG_END
@@ -205,6 +229,9 @@ def encode(pcm, loop_start: int | None = None, first_block_filter0: bool = True,
         _, p1, p2 = decode_block(bytes(block), p1, p2)
         out += block
     return bytes(out), loop_block
+
+
+_force_python = False      # tests flip this to compare both encoders
 
 
 SILENT_LOOP_BLOCK = bytes([FLAG_LOOP | FLAG_END] + [0] * 8)

@@ -293,6 +293,121 @@ def cmd_upload(a):
         print("virtual cart verify: " + ("all samples match" if not bad else f"MISMATCH in slots {bad}"))
 
 
+# ------------------------------------------------------------------ sound lab
+
+def _add_series(sess: Session, items, group: str | None, source: str) -> list[int]:
+    first = sess.free_run(len(items))
+    for i, (name, data, lb, root) in enumerate(items):
+        sess.put(Slot.make(first + i, name, data, lb, root, source=source, group=group,
+                           group_index=i if group else None))
+    sess.plan()
+    return list(range(first, first + len(items)))
+
+
+def cmd_grains(a):
+    from .lab import stretch
+    sess = _load_session(a.session)
+    w = audio.read_wav(a.wav)
+    name = a.name or os.path.splitext(os.path.basename(a.wav))[0]
+    pitched = True if a.pitched else False if a.unpitched else None
+    gt = stretch.grain_table(w.samples, w.rate, a.grain_ms, pitched, target_rate=a.rate,
+                             max_grains=a.max_grains, max_bytes=sess.capacity() - sess.used_bytes(),
+                             root=a.root if a.root is not None else w.root_note)
+    slots = _add_series(sess, [(f"{name} grain {i}", g, 0, gt.root) for i, g in enumerate(gt.grains)],
+                        f"grains:{name}", f"lab:{name}")
+    sess.save(a.session)
+    for n in gt.notes:
+        print(f"  {n}")
+    print(f"{len(slots)} grains × {gt.grain_seconds * 1000:.0f} ms in slots {slots[0]}–{slots[-1]} "
+          f"({gt.size:,} bytes), group grains:{name}")
+
+
+def cmd_stretch(a):
+    from .lab import stretch
+    sess = _load_session(a.session)
+    w = audio.read_wav(a.wav)
+    name = a.name or os.path.splitext(os.path.basename(a.wav))[0]
+    p = stretch.texture(w.samples, w.rate, a.factor, a.seconds, a.window, a.rate,
+                        root=a.root if a.root is not None else w.root_note)
+    slots = _add_series(sess, [(f"{name} x{a.factor:g}", p.brr, p.loop_block, p.root)], None, f"lab:{name}")
+    sess.save(a.session)
+    print(f"slot {slots[0]}: {a.factor:g}x stretched loop, {len(p.brr):,} bytes")
+
+
+def cmd_crush(a):
+    from .lab import crush
+    sess = _load_session(a.session)
+    w = audio.read_wav(a.wav)
+    name = a.name or os.path.splitext(os.path.basename(a.wav))[0]
+    free = sess.capacity() - sess.used_bytes()
+    root = a.root if a.root is not None else w.root_note
+
+    def prep(x, rate, budget, **kw):
+        return audio.prepare(audio.WavData(rate, x), audio.PrepOptions(root=root, no_loop=True,
+                                                                         max_bytes=budget, **kw))
+    if a.mode == "generations":
+        keep = sorted({1, *[k for k in (2, 4, 8, 16, 32, 64) if k <= a.passes], a.passes})
+        gens = crush.generations(w.samples, w.rate, a.passes, a.rate_loss, min_range=a.coarse,
+                                 overflow=a.overflow, keep=keep)
+        items = []
+        for g, y in gens.items():
+            p = prep(y, w.rate, free // len(gens), normalize_db=None)
+            items.append((f"{name} gen {g}", p.brr, None, p.root))
+        group = f"gens:{name}"
+    elif a.mode == "bits":
+        p = prep(w.samples, w.rate, free)
+        data, _ = crush.bitcrush(brr.decode(p.brr) / 32768.0, a.coarse, tuple(a.filters), a.overflow)
+        items, group = [(f"{name} crushed", data, None, p.root)], None
+    elif a.mode == "alias":
+        p = prep(crush.alias(w.samples, w.rate, a.alias_rate), a.alias_rate, free,
+                 target_rate=min(a.alias_rate, 32000))
+        items, group = [(f"{name} alias", p.brr, None, p.root)], None
+    else:
+        p = prep(w.samples, w.rate, free // a.passes)
+        items = [(f"{name} rot {i + 1}", d, None, p.root)
+                 for i, d in enumerate(crush.rot_series(p.brr, a.passes, a.rot))]
+        group = f"rot:{name}"
+    slots = _add_series(sess, items, group, f"lab:{name}")
+    sess.save(a.session)
+    print(f"{len(slots)} slot(s) {slots[0]}–{slots[-1]}" + (f", group {group}" if group else ""))
+
+
+def cmd_lab_preview(a):
+    """Render a slot or a group through the S-DSP model (scan/freeze/echo) to a WAV."""
+    from .lab import chip, stretch
+    sess = _load_session(a.session)
+    groups = sess.groups()
+    if a.group:
+        if a.group not in groups:
+            raise SystemExit(f"no group {a.group!r}; groups: {', '.join(groups) or 'none'}")
+        members = groups[a.group]
+    else:
+        s = sess.get(a.slot)
+        if not s:
+            raise SystemExit(f"slot {a.slot} is empty")
+        members = [s]
+    ram, dp = chip.ram_from_session(sess)
+    c = chip.Chip(ram, dp)
+    root = members[0].root
+    pitch = int(round(min(2 ** ((a.note - root) / 12), 3.99) * 0x1000))
+    c.key_on(0, members[0].slot, pitch, echo=a.echo is not None)
+    events = []
+    if len(members) > 1:
+        gsec = len(members[0].brr) / 9 * 16 / 32000
+        for t, g in stretch.scan_positions(len(members), gsec, a.speed, a.seconds, a.position)[1:]:
+            events.append((t, (lambda k: lambda ch: ch.set_srcn(0, k))(members[g].slot)))
+    if a.echo:
+        fz = stretch.echo_freeze_settings(a.echo)
+        c.echo_write, c.edl, c._edl_l, c.evol = True, a.echo, a.echo, (90, 90)
+        c.esa = c._esa_l = sess.echo_start >> 8
+        c.efb, c.fir = (fz["efb"], fz["fir"]) if a.freeze else (a.feedback, [127, 0, 0, 0, 0, 0, 0, 0])
+        if a.freeze:
+            events.append((1.0, lambda ch: setattr(ch.v[0], "echo", False)))
+    y = c.render(a.seconds, events).mean(axis=1)
+    audio.write_wav(a.out, y)
+    print(f"wrote {a.out}")
+
+
 # ------------------------------------------------------------------ parser
 
 def build_parser() -> argparse.ArgumentParser:
@@ -383,6 +498,58 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("-o", "--out")
     s.add_argument("--play", action="store_true")
     s.set_defaults(fn=cmd_preview)
+
+    s = sub.add_parser("grains", help="Sound Lab: slice a WAV into self-looping grains (infinite stretch)")
+    s.add_argument("session")
+    s.add_argument("wav")
+    s.add_argument("--name")
+    s.add_argument("--grain-ms", type=float, default=60)
+    s.add_argument("--rate", type=int, default=32000)
+    s.add_argument("--max-grains", type=int, default=96)
+    s.add_argument("--pitched", action="store_true")
+    s.add_argument("--unpitched", action="store_true")
+    s.add_argument("--root", type=float)
+    s.set_defaults(fn=cmd_grains)
+
+    s = sub.add_parser("stretch", help="Sound Lab: extreme spectral stretch into a looping texture")
+    s.add_argument("session")
+    s.add_argument("wav")
+    s.add_argument("--name")
+    s.add_argument("--factor", type=float, default=50)
+    s.add_argument("--seconds", type=float, default=3)
+    s.add_argument("--window", type=float, default=0.25)
+    s.add_argument("--rate", type=int, default=16000)
+    s.add_argument("--root", type=float)
+    s.set_defaults(fn=cmd_stretch)
+
+    s = sub.add_parser("crush", help="Sound Lab: generations, forced BRR modes, alias, rot")
+    s.add_argument("session")
+    s.add_argument("wav")
+    s.add_argument("--mode", choices=["generations", "bits", "alias", "rot"], default="generations")
+    s.add_argument("--name")
+    s.add_argument("--passes", type=int, default=16, help="generations / rot steps")
+    s.add_argument("--rate-loss", type=float, default=0.96)
+    s.add_argument("--coarse", type=int, default=0, help="minimum BRR range 0-12 (bit crush)")
+    s.add_argument("--filters", type=int, nargs="+", default=[0, 1, 2, 3])
+    s.add_argument("--overflow", action="store_true", help="keep 15-bit wrap glitches")
+    s.add_argument("--alias-rate", type=int, default=6000)
+    s.add_argument("--rot", type=float, default=0.08)
+    s.add_argument("--root", type=float)
+    s.set_defaults(fn=cmd_crush)
+
+    s = sub.add_parser("lab-preview", help="render a slot or group through the S-DSP model to WAV")
+    s.add_argument("session")
+    s.add_argument("--slot", type=int, default=0)
+    s.add_argument("--group")
+    s.add_argument("--note", type=float, default=60)
+    s.add_argument("--seconds", type=float, default=8)
+    s.add_argument("--speed", type=float, default=0.05, help="group scan speed (0 = freeze)")
+    s.add_argument("--position", type=float, default=0.0)
+    s.add_argument("--echo", type=int, help="echo delay EDL 1-15")
+    s.add_argument("--feedback", type=int, default=80)
+    s.add_argument("--freeze", action="store_true", help="near-infinite echo hold")
+    s.add_argument("-o", "--out", default="lab.wav")
+    s.set_defaults(fn=cmd_lab_preview)
 
     s = sub.add_parser("upload", help="send a session to the cart")
     s.add_argument("session")

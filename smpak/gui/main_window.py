@@ -59,6 +59,8 @@ class MainWindow(QMainWindow):
         tb.addSeparator()
         act("Import WAV…", lambda: self.import_wav())
         act("Rip SPC…", lambda: self.import_spc())
+        tb.addSeparator()
+        act("Sound Lab…", lambda: self.open_lab())
 
         split = QSplitter(Qt.Horizontal)
         self.setCentralWidget(split)
@@ -147,12 +149,13 @@ class MainWindow(QMainWindow):
         il.addLayout(f2, 2)
 
         f3 = QVBoxLayout()
+        self.b_lab = QPushButton("Open in Sound Lab…")
         self.b_replace = QPushButton("Replace with WAV…")
         self.b_move = QPushButton("Move to slot…")
         self.b_export = QPushButton("Export WAV…")
         self.b_remove = QPushButton("Remove")
         self.b_remove.setObjectName("danger")
-        for b in (self.b_replace, self.b_move, self.b_export, self.b_remove):
+        for b in (self.b_lab, self.b_replace, self.b_move, self.b_export, self.b_remove):
             f3.addWidget(b)
         f3.addStretch(1)
         il.addLayout(f3, 1)
@@ -243,6 +246,7 @@ class MainWindow(QMainWindow):
         self.f_note.valueChanged.connect(lambda v: self.f_note_lbl.setText(playback.note_name(v)))
         self.b_play.clicked.connect(self.play_current)
         self.b_stop.clicked.connect(self.player.stop)
+        self.b_lab.clicked.connect(lambda: self.open_lab(self.current_slot()))
         self.b_replace.clicked.connect(lambda: self.import_wav(replace=True))
         self.b_move.clicked.connect(self.move_current)
         self.b_export.clicked.connect(self.export_current)
@@ -341,7 +345,8 @@ class MainWindow(QMainWindow):
         self.wave.set_audio(pcm, 32000, markers)
         loop = f"loops from {s.loop_block * 16 / 32:.1f} ms" if s.loop_block is not None else "one-shot"
         self.subtitle.setText(f"{gm.slot_kind(slot)}  ·  {nb * 16 / 32:.0f} ms  ·  {s.size:,} bytes  ·  {loop}"
-                              + (f"  ·  from {s.source}" if s.source else ""))
+                              + (f"  ·  group {s.group} #{s.group_index}" if s.group else "")
+                              + (f"  ·  from {s.source}" if s.source and not s.group else ""))
         for w in (self.f_name, self.f_root, self.f_adsr_on, *self.f_adsr):
             w.blockSignals(True)
         self.f_name.setText(s.name)
@@ -520,6 +525,22 @@ class MainWindow(QMainWindow):
             self.goto_slot(dlg.result_slots[0].slot)
             self.refresh_memory()
             self.statusBar().showMessage(f"Added {len(dlg.result_slots)} samples (original BRR)", 6000)
+        return dlg
+
+    def open_lab(self, slot: int | None = None, wav: str | None = None):
+        from .lab_dialog import SoundLabDialog
+        dlg = SoundLabDialog(self.session, self.player, self, source_slot=slot)
+        if wav:
+            dlg.load_wav(wav)
+        if dlg.exec() and dlg.result_slots:
+            for s in dlg.result_slots:
+                self.session.put(s)
+            self.mark_dirty()
+            self.filter.setCurrentIndex(0)
+            self.goto_slot(dlg.result_slots[0].slot)
+            self.refresh_memory()
+            g = dlg.result_slots[0].group
+            self.statusBar().showMessage(f"Added {len(dlg.result_slots)} slots" + (f" as group “{g}”" if g else ""), 6000)
         return dlg
 
     # drag & drop

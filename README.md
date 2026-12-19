@@ -23,6 +23,7 @@ time. Open **System Settings → Privacy & Security** and click **Open Anyway**.
 
 ```sh
 python3 -m pip install ".[gui]" pyinstaller
+python3 setup.py build_ext --inplace          # fast C BRR encoder (optional; ~100x faster)
 ./packaging/build_mac.sh                      # macOS → dist/smpak-<version>-macos-arm64.dmg
 pyinstaller packaging/smpak.spec --noconfirm  # Windows/Linux → dist/smpak/
 smpak-gui --selftest                          # or the frozen app with --selftest
@@ -86,6 +87,39 @@ smpak upload kit.json               # auto-detects the cart's MIDI port
 | `--root 57` | MIDI note of the recording. Otherwise the WAV tag or pitch detection is used |
 | `--adsr a,d,sl,st` | per-sample volume envelope (0–127 each) |
 
+## Sound Lab — using the SNES as an instrument, not a sampler
+
+Toolbar → **Sound Lab…** (or *Open in Sound Lab* on any slot). Everything is previewed through a software
+model of the S-DSP — voices read BRR from live RAM and the echo writes into the same RAM — so you hear the
+hardware tricks before they touch the cart.
+
+**Stretch**
+- **Grain scan (live, infinite):** slices a sound into self-looping grains, one slot each (a *group*). On the
+  hardware a voice repeats its grain until its sample number moves on — so the plug-in can scan at any speed
+  (0.0001× and slower) or **freeze forever**, at any pitch. Pitched sounds get cycle-locked grains, so a
+  freeze is a clean held note; noisy material gets equal-power crossfaded grains (no clicks at seams).
+- **Texture (offline):** spectral smear by 2× to 10 000× into one seamlessly looping slot.
+
+**Crush**
+- **Generations:** copy of a copy — each pass resamples, smears like the SNES interpolator and re-encodes to
+  BRR. Adds 1, 2, 4, 8, 16… as a group so a held note can sweep through the decay.
+- **Bit crush:** force coarse BRR quantisation, restrict the predictor filters (2/3 = resonant artefacts),
+  and optionally let the S-DSP's 15-bit wrap-around glitch through.
+- **Alias:** rate crush with no anti-alias filter (foldover grit).
+- **Rot:** progressive data decay that keeps the sample playable (range drift, predictor swaps, bit errors).
+
+**Echo** (a live effect — the plug-in plays these on the cart; the Lab previews them)
+- **Filter in the loop:** the echo FIR sits inside the feedback path, so *Wear* darkens every repeat,
+  *Resonant* rings and can self-oscillate, *Comb* goes metallic.
+- **Freeze:** FIR taps summing to 129 with feedback 127 give a loop gain of 0.99994 per pass — the echo
+  holds what it caught almost forever, grinding a little more on every pass.
+- **Glitch:** jumping the delay length while it runs.
+- **Corrode:** the echo buffer is aimed *at the sample itself*, so the echo writes over the sample's data as it
+  plays and it mutates into grit. Bounded to that sample (never the directory or other samples). Can burst
+  to full-scale noise — keep the volume down.
+
+The same tools are on the command line: `smpak grains`, `smpak stretch`, `smpak crush`, `smpak lab-preview`.
+
 ## How it talks to the cart
 
 Everything follows the published protocol at supermidipak.com/doc:
@@ -115,4 +149,4 @@ The protocol is documented, but a few firmware behaviours aren't:
 
 ## Tests
 
-`python3 -m pytest` runs 50 tests: protocol encoding, a bit-exact BRR decoder fuzzed against an independent reference, the ripper against synthetic and real SPCs plus random-RAM fuzzing, tuning end to end, and uploads to a simulated cart with injected NAKs, dropped packets, corruption and WAITs, plus headless playtests of the app (import, rip, edit, swap, save/load, upload, cancel, audition pitch).
+`python3 -m pytest` runs 69 tests: protocol encoding, a bit-exact BRR decoder fuzzed against an independent reference, the ripper against synthetic and real SPCs plus random-RAM fuzzing, tuning end to end, and uploads to a simulated cart with injected NAKs, dropped packets, corruption and WAITs, plus headless playtests of the app (import, rip, edit, swap, save/load, upload, cancel, audition pitch).

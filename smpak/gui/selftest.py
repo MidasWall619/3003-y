@@ -82,6 +82,13 @@ def run(strict: bool = False) -> int:
             if strict:
                 raise RuntimeError(f"Qt Multimedia missing: {e}")
 
+        from .. import brr
+        if brr._brrenc is not None:
+            step("fast C BRR encoder loaded")
+        elif strict:
+            raise RuntimeError("C BRR encoder missing from this build")
+        importlib.import_module("smpak.lab.chip")   # Sound Lab engine is bundled
+        importlib.import_module("smpak.gui.lab_dialog")
         w = MainWindow()
         w.resize(1200, 800)
         w.show()
