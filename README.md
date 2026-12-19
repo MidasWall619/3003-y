@@ -5,7 +5,30 @@ out of `.spc` files, turns your own WAVs into SNES BRR samples (trim, loop,
 resample, normalize), lays everything out in the cart's 64 KB of audio RAM, and
 uploads over plain MIDI SysEx with proper ACK/NAK handling.
 
-## Install (macOS)
+## Download the app
+
+Every push builds a **Mac .dmg** (Apple Silicon) and a **Windows installer + portable zip** on GitHub's own
+Mac and Windows machines. Each build runs the full test suite and then a self-test of the packaged app
+(start up, encode, rip, upload to the virtual cart, verify).
+
+- **Latest builds:** the repo's *Actions* tab → *build apps* → newest run → *Artifacts* (needs a GitHub login).
+- **Public release:** *Actions* → *build apps* → *Run workflow* → tick **publish** → creates the `smpak-latest` release.
+
+**First launch on a Mac:** the app is ad-hoc signed, not notarized, so macOS may refuse to open it the first
+time. Open **System Settings → Privacy & Security** and click **Open Anyway**. Alternatively, run
+`xattr -dr com.apple.quarantine /Applications/smpak.app` once.
+**Windows:** SmartScreen may warn about an unknown publisher; click **More info → Run anyway**.
+
+### Building it yourself
+
+```sh
+python3 -m pip install ".[gui]" pyinstaller
+./packaging/build_mac.sh                      # macOS → dist/smpak-<version>-macos-arm64.dmg
+pyinstaller packaging/smpak.spec --noconfirm  # Windows/Linux → dist/smpak/
+smpak-gui --selftest                          # or the frozen app with --selftest
+```
+
+## Install from source (macOS)
 
 ```sh
 git clone https://github.com/MidasWall619/3003-y smpak && cd smpak

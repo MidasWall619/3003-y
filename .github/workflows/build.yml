@@ -1,0 +1,86 @@
+name: build apps
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the installers as the public 'smpak-latest' release"
+        type: boolean
+        default: false
+
+jobs:
+  macos:
+    runs-on: macos-15            # Apple Silicon
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Install
+        run: python -m pip install ".[gui]" pyinstaller pytest
+      - name: Tests (core + headless GUI)
+        env: { QT_QPA_PLATFORM: offscreen }
+        run: python -m pytest -q
+      - name: Build .app, self-test it, make .dmg
+        run: ./packaging/build_mac.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smpak-macos
+          path: dist/*.dmg
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Install
+        run: python -m pip install ".[gui]" pyinstaller pytest
+      - name: Tests (core + headless GUI)
+        env: { QT_QPA_PLATFORM: offscreen }
+        run: python -m pytest -q
+      - name: Freeze
+        run: pyinstaller packaging/smpak.spec --noconfirm
+      - name: Self-test the frozen app
+        shell: pwsh
+        env: { QT_QPA_PLATFORM: offscreen }
+        run: |
+          $env:SMPAK_SELFTEST_LOG = "$PWD\dist\selftest.log"
+          $p = Start-Process -FilePath dist\smpak\smpak.exe -ArgumentList '--selftest','--strict' -Wait -PassThru
+          Get-Content dist\selftest.log
+          if ($p.ExitCode -ne 0) { exit 1 }
+      - name: Installer + portable zip
+        shell: pwsh
+        run: |
+          $v = python -c "import smpak; print(smpak.__version__)"
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DAppVersion=$v packaging\windows_installer.iss
+          Compress-Archive -Path dist\smpak -DestinationPath "dist\smpak-$v-windows-portable.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smpak-windows
+          path: |
+            dist/*-setup.exe
+            dist/*-portable.zip
+
+  release:
+    # Only when you run the workflow by hand with "publish" ticked.
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish to the "smpak-latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          ls -la dist
+          gh release delete smpak-latest --repo "$REPO" --yes --cleanup-tag || true
+          gh release create smpak-latest dist/* --repo "$REPO" --target "$GITHUB_SHA" \
+            --title "smpak (latest build)" \
+            --notes "Mac (Apple Silicon): open the .dmg and drag smpak to Applications. First launch: if macOS blocks it, open System Settings > Privacy & Security and click Open Anyway. Windows: run the setup .exe (SmartScreen: More info > Run anyway), or unzip the portable build."
