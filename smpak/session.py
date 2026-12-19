@@ -28,6 +28,11 @@ class Slot:
     adsr: list[int] | None = None     # [attack, decay, sustain_level, sustain_time] (0-127)
     pitch_env: list[int] | None = None  # [attack, decay, amount] (0-127)
 
+    @classmethod
+    def make(cls, slot: int, name: str, brr_data: bytes, loop_block: int | None, root: float,
+             **kw) -> "Slot":
+        return cls(slot, name, base64.b64encode(brr_data).decode(), loop_block, round(root, 4), **kw)
+
     @property
     def brr(self) -> bytes:
         return base64.b64decode(self.brr_b64)
@@ -70,6 +75,13 @@ class Session:
         return len(self.slots) != before
 
     # ---------------------------------------------------------------- memory
+    def capacity(self) -> int:
+        """Bytes available for sample data with the current settings."""
+        return self.echo_start - (self.dir_addr + DIR_BYTES + brr.BLOCK_BYTES)
+
+    def used_bytes(self) -> int:
+        return sum(len(d) for d in {s.brr for s in self.slots})
+
     @property
     def dir_addr(self) -> int:
         return self.dir_page << 8

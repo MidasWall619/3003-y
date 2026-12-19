@@ -11,9 +11,11 @@ dependencies = ["numpy", "mido", "python-rtmidi"]
 
 [project.optional-dependencies]
 quality = ["scipy"]
+gui = ["PySide6>=6.6"]
 
 [project.scripts]
 smpak = "smpak.cli:main"
+smpak-gui = "smpak.gui:main"
 
 [tool.setuptools]
-packages = ["smpak"]
+packages = ["smpak", "smpak.gui"]

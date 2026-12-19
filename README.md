@@ -8,11 +8,23 @@ uploads over plain MIDI SysEx with proper ACK/NAK handling.
 ## Install (macOS)
 
 ```sh
-cd smpak
-python3 -m pip install .          # pulls numpy, mido, python-rtmidi
-python3 -m pip install scipy       # optional: better resampling
-smpak ports                        # the cart should show up as a MIDI port over USB
+git clone https://github.com/MidasWall619/3003-y smpak && cd smpak
+python3 -m pip install ".[gui,quality]"   # numpy, mido, python-rtmidi, PySide6, scipy
+smpak-gui                                  # the desktop app
+smpak ports                                # or the command line; the cart shows up as a MIDI port over USB
 ```
+
+## The app
+
+`smpak-gui [session.json]` opens a desktop window. **Drop WAV, SPC or session files anywhere on it.**
+
+- **Slots:** all 256 slots with their General MIDI meaning (slot N = program N+1; slots 128+ = Drum Kit Mode keys). Filter by used slots, programs or drum keys, or search.
+- **Waveform:** the sample as the cart stores it, with the loop region shaded. Scroll to zoom; right-drag or Shift+scroll to pan.
+- **Sample panel:** rename, set the root pitch or nudge it by ±1/10/100 cents, set a custom volume envelope, audition any note through your speakers, replace with a WAV, move or swap slots, export as WAV.
+- **Import WAV:** drag the **S/E** handles to trim and the **L** handles to loop. Pick a quality (32/24/16/12/8 kHz) and see the size and whether it fits as you go; if it doesn't, the dialog says which quality would. Preview the actual BRR-encoded result before adding it.
+- **Rip SPC:** a table of every sample in the SPC (length, loop, detected pitch, size, whether it's playing). Tick the ones you want and they go into consecutive *free* slots.
+- **Sample RAM bar:** one coloured block per sample. Hover for addresses; click to jump to that slot.
+- **Cart:** MIDI port (with a built-in *virtual cart* for testing without hardware), device ID, channel, echo reserve, then Upload with a live progress bar and Cancel. Export .syx is there too.
 
 ## Typical session
 
@@ -80,4 +92,4 @@ The protocol is documented, but a few firmware behaviours aren't:
 
 ## Tests
 
-`python3 -m pytest` runs 42 tests: protocol encoding, a bit-exact BRR decoder fuzzed against an independent reference, the ripper against synthetic and real SPCs plus random-RAM fuzzing, tuning end to end, and uploads to a simulated cart with injected NAKs, dropped packets, corruption and WAITs.
+`python3 -m pytest` runs 50 tests: protocol encoding, a bit-exact BRR decoder fuzzed against an independent reference, the ripper against synthetic and real SPCs plus random-RAM fuzzing, tuning end to end, and uploads to a simulated cart with injected NAKs, dropped packets, corruption and WAITs, plus headless playtests of the app (import, rip, edit, swap, save/load, upload, cancel, audition pitch).

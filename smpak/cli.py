@@ -7,18 +7,11 @@ import sys
 
 import numpy as np
 
-from . import __version__, audio, brr, spc, sysex
+from . import __version__, audio, brr, playback, spc, sysex
 from .session import Session, SessionError, Slot
 
-NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
-
-
 def note_name(n: float | None) -> str:
-    if n is None:
-        return "  ?   "
-    r = int(round(n))
-    cents = int(round((n - r) * 100))
-    return f"{NOTE_NAMES[r % 12]}{r // 12 - 1}{cents:+d}c"
+    return f"{playback.note_name(n) if n is not None else '?':>7s}"
 
 
 def _b64(data: bytes) -> str:
@@ -217,21 +210,7 @@ def cmd_set(a):
 
 
 def render(slot: Slot, note: float, seconds: float) -> np.ndarray:
-    """Approximate playback: pitch-shift via the DSP's 14-bit pitch register (linear interp)."""
-    ratio = 2 ** ((note - slot.root) / 12)
-    pitch = min(int(round(ratio * 0x1000)), 0x3FFF)
-    n_out = int(seconds * 32000)
-    loops = 0
-    if slot.loop_block is not None:
-        nb = slot.size // 9
-        loop_len = (nb - slot.loop_block) * 16
-        loops = max(1, int(n_out * pitch / 0x1000 / max(loop_len, 1)) + 1)
-    src = brr.decode(slot.brr, slot.loop_block, loops).astype(np.float64)
-    pos = np.arange(n_out) * (pitch / 0x1000)
-    pos = pos[pos < len(src) - 1]
-    i = pos.astype(int)
-    fr = pos - i
-    return (src[i] * (1 - fr) + src[i + 1] * fr) / 32768.0
+    return playback.render(slot.brr, slot.loop_block, slot.root, note, seconds)
 
 
 def cmd_preview(a):
