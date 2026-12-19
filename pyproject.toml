@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "smpak"
+version = "0.1.0"
+description = "Sample manager and uploader for the Super MIDI Pak SNES cartridge"
+requires-python = ">=3.10"
+dependencies = ["numpy", "mido", "python-rtmidi"]
+
+[project.optional-dependencies]
+quality = ["scipy"]
+
+[project.scripts]
+smpak = "smpak.cli:main"
+
+[tool.setuptools]
+packages = ["smpak"]

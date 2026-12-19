@@ -1,3 +1,10 @@
+__pycache__/
+*.pyc
+.pytest_cache/
 build/
-JUCE/
-.DS_Store
+dist/
+*.egg-info/
+.venv/
+*.wav
+*.spc
+*.syx

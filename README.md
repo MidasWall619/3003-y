@@ -1,101 +1,83 @@
-# 3003-y — transistor acid voice
+# smpak — Super MIDI Pak sample manager
 
-A monophonic acid-bass synth plugin (VST3 / AU / Standalone) that models the
-classic transistor bassline voice from its circuit blocks, plus the community
-hot-rod mods people have been soldering in for decades. It is the synth engine
-only: there is no sequencer. You play it from MIDI.
+A desktop replacement for the Super MIDI Pak's browser uploader. It rips samples
+out of `.spc` files, turns your own WAVs into SNES BRR samples (trim, loop,
+resample, normalize), lays everything out in the cart's 64 KB of audio RAM, and
+uploads over plain MIDI SysEx with proper ACK/NAK handling.
 
-## Playing it
+## Install (macOS)
 
-| You do                            | It does                                                   |
-|-----------------------------------|-----------------------------------------------------------|
-| Note with velocity ≥ **ACC VEL** (100 by default) | Accent: short filter decay, louder VCA, charges the sweep capacitor |
-| Overlapping (legato) notes        | Slide: gate stays high, envelopes don't retrigger, pitch glides |
-| Release back to a held note       | Slides back to it (last-note priority)                    |
-| Pitch bend                        | ± **BEND** semitones (2 by default)                       |
-
-## What's modelled
-
-Everything below runs at 4× oversampling.
-
-* **VCO.** A saw core with a band-limited reset. The square isn't a comparator. It comes from the saw driving a single saturating PNP stage, followed by a coupling cap, which gives the rounded edges and drooping tops.
-* **Diode ladder filter.** A nonlinear 4-pole ladder written in current-conservation form (tanh per diode pair, tanh input pair), solved with RK4. The bottom capacitor is half the value of the others, which spreads the poles and gives the in-between 18/24 dB slope. Resonance feedback goes through a coupling high-pass, so resonance thins out at low cutoffs, just like the hardware.
-* **Env Mod.** It lifts the sweep peak and also drags the resting cutoff down.
-* **MEG (filter envelope).** Re-fires every step. Decay runs from 200 ms to 2 s, and accented notes are forced to the shortest decay.
-* **Accent sweep circuit.** The accent signal charges a capacitor through the resonance pot. More resonance means a slower, later, smoother "wow", and fast runs of accents stack up.
-* **VEG / VCA.** A long fixed decay, a ~3.5 ms release when the gate drops, accent boost, and gentle OTA-style compression.
-* **Slide.** An RC glide on the pitch CV (60 ms stock).
-* **Coupling caps.** These sit at the filter input, after the filter, and at the output. That's where the stock thin low end comes from, and why **BASS BOOST** exists.
-
-## Hot-rod mods (press MODS ON)
-
-When mods are off, the plugin behaves like the stock circuit and every mod control is ignored.
-
-| Control | What it does | Lineage |
-|---|---|---|
-| NORM DECAY / ACC DECAY | Separate filter-envelope decay for normal and accented notes, 30 ms–3 s | Devil Fish |
-| DECAY (main knob) | With mods on, moves to the VCA envelope: 16 ms to 4 s, and fully clockwise holds forever | Devil Fish |
-| SOFT ATTACK | VCA attack on non-accented notes, 0.3–30 ms | Devil Fish |
-| SLIDE TIME | 60–360 ms | Devil Fish |
-| FILTER FM | VCA output fed back into the cutoff at audio rate | Devil Fish |
-| FILTER TRACK | Keyboard tracking of the cutoff (and of self-oscillation) | Devil Fish |
-| OVERDRIVE | Filter input drive. 0.2 is stock level; 0 leaves only self-oscillation | Devil Fish |
-| SWEEP SPEED | Accent sweep capacitor slow / normal / fast | Devil Fish |
-| ACCENT SWEEP | Off / stock / hot sweep depth | Devil Fish and x0x mods |
-| MUFFLER | Post-VCA soft clip: soft / hard | Devil Fish |
-| SUB OSC + SUB OCTAVE | Square sub, −1 or −2 octaves, with a level control | Modern clone mod |
-| BASS BOOST | Bigger coupling caps (×10) | x0xb0x mod |
-| RES BOOST | Resonance range past self-oscillation | x0xb0x mod |
-| RANGE WIDE | Extended cutoff and env-mod range | x0xb0x mod |
-
-## Installing
-
-Download the installer from the latest run on the repo's **Actions** tab (under *Artifacts*):
-
-* **Mac:** `3003-y-mac-installer` contains a `.pkg` that installs the VST3, the AU and the standalone app. It's unsigned, so the first time you open it, right-click it and choose **Open**.
-* **Windows:** `3003-y-windows-installer` contains a setup `.exe` that installs the VST3 to `Common Files\VST3` and the standalone app. If SmartScreen appears, choose **More info**, then **Run anyway**.
-
-To build the Mac installer yourself, run `./packaging/build_mac_installer.sh` (needs Xcode and CMake).
-
-## Building
-
-You need CMake 3.22+ and a C++17 compiler. JUCE 8.0.4 is fetched automatically,
-or you can pass `-DJUCE_DIR=/path/to/JUCE`.
-
-```bash
-# macOS (VST3 + AU + Standalone, universal)
-cmake -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
-cmake --build build --config Release
-cp -R "build/Y3003y_artefacts/Release/VST3/3003-y.vst3" ~/Library/Audio/Plug-Ins/VST3/
-cp -R "build/Y3003y_artefacts/Release/AU/3003-y.component" ~/Library/Audio/Plug-Ins/Components/
-
-# Windows / Linux
-cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release
+```sh
+cd smpak
+python3 -m pip install .          # pulls numpy, mido, python-rtmidi
+python3 -m pip install scipy       # optional: better resampling
+smpak ports                        # the cart should show up as a MIDI port over USB
 ```
 
-On macOS you can run `killall -9 AudioComponentRegistrar` if Logic doesn't see the AU
-straight away. If you push this folder to GitHub, `.github/workflows/build.yml` builds
-the macOS and Windows plugins in the cloud and attaches them as downloadable artifacts.
+## Typical session
 
-Developer tool (offline demo render + UI screenshot):
-`cmake -B build -DY3003_BUILD_TOOLS=ON && cmake --build build --target Y3003Tool`,
-then `Y3003Tool render out.wav [fish|square]` or `Y3003Tool snapshot ui.png`.
+```sh
+smpak new kit.json
 
-## The look
+# Rip every instrument out of a game's SPC (original BRR, bit-exact, no re-encoding)
+smpak spc-info "Some Game - Track.spc"          # list samples, loops, detected pitch
+smpak rip "Some Game - Track.spc" -o rips --session kit.json
 
-Nothing in the UI is a bitmap. The brushed chrome, pinstripes, gel buttons and spun
-knobs are generated in code, then aged procedurally: tarnish film, oxide heat-tint,
-pitting with pinpoint rust, rust blooms with drip stains, scratches and edge grime.
-Every knob and button wears differently, and the rust rotates with the knob. The panel
-is baked once and cached in the temp folder, so the first open takes about 1–2 s and
-later opens are instant.
+# ...or only the ones you want, into specific slots (slot N = GM program N+1)
+smpak add-spc kit.json "Some Game - Track.spc" --samples 0,3,5-9 --slot 32
 
-## Notes
+# Add your own sample
+smpak add kit.json bass.wav --slot 33 --auto-trim -50 --loop-start 1.2s --loop-end 1.45s
+smpak add kit.json snare.wav --slot 38 --rate 16000 --fade-out 40   # half rate = half the RAM
 
-* The "3003-y" name and the panel layout are original. This is not affiliated with or endorsed by any
-  hardware maker, and it uses none of their names, logos or trade dress.
-* JUCE is dual-licensed (AGPLv3 / commercial). Personal use is fine. If you distribute
-  binaries, either keep this source open under AGPLv3 or get a JUCE licence.
-* The circuit values come from published analyses of the voice and from listening, not from
-  a SPICE model of a specific unit. The calibration constants are at the top of
-  `Source/dsp/AcidVoice.cpp` if you want to tune it against your own hardware.
+smpak show kit.json                 # slots + memory map + free bytes
+smpak preview kit.json 33 --note 48 --play
+smpak set kit.json 33 --tune -15    # nudge tuning in cents, rename, move, ADSR...
+smpak upload kit.json               # auto-detects the cart's MIDI port
+```
+
+### Sample prep options (`smpak add`)
+
+| option | what it does |
+|---|---|
+| `--start/--end` | trim (`1200` samples, `1.2s`, or `40ms`) |
+| `--auto-trim -50` | strip leading/trailing audio quieter than −50 dB |
+| `--loop-start/--loop-end` | loop points; a WAV's own `smpl` loop is used if present |
+| `--loop-fit resample` | *(default)* resamples so the loop is an exact multiple of 16 samples, then corrects the root pitch so it stays in tune |
+| `--loop-fit snap` | moves the loop end to a 16-sample boundary instead (may click) |
+| `--rate 16000` | store at a lower rate to save RAM; tuning is compensated |
+| `--max-bytes 8000` | lower the rate automatically until it fits |
+| `--normalize -0.5` / `--gain` / `--fade-in` / `--fade-out` | levels and fades (fades never touch the loop) |
+| `--root 57` | MIDI note of the recording. Otherwise the WAV tag or pitch detection is used |
+| `--adsr a,d,sl,st` | per-sample volume envelope (0–127 each) |
+
+## How it talks to the cart
+
+Everything follows the published protocol at supermidipak.com/doc:
+
+- **SysEx #15 Write SPC Memory**: 128-byte packets, 7-bit packed, XOR checksum. Each packet waits for the cart's handshake: ACK moves on, NAK resends, WAIT keeps waiting, CANCEL/FAILURE aborts. If the cart never answers (for example, the input port isn't connected), it falls back to the documented open-loop pacing of 100 ms per packet.
+- **SysEx #16/#17** root pitch, **#19/#20** volume ADSR, **#21/#22** pitch envelope.
+- **DSP register CCs**: after all memory is written, `DIR` is pointed at the new sample directory, so the switch is atomic, and `ESA` is pointed at the echo reserve.
+- `--export-syx file.syx` writes the upload as a .syx for any SysEx tool.
+
+### Memory layout
+
+```
+$0000-$00FF  cart support code (never written)
+$0100-$01FF  SPC700 stack (left alone)
+$0200-$05FF  sample directory, 256 entries; empty slots point at a silent loop, not garbage
+$0600-...    samples (identical sample data is stored once)
+...-$FFBF    echo buffer reserve at the top (default EDL ≤ 4 = 8 KB; `smpak new --echo-reserve N`)
+```
+
+## Things to confirm on real hardware
+
+The protocol is documented, but a few firmware behaviours aren't:
+
+1. **DIR switching.** The app sends CC80/88 to set the DSP's `DIR` register. If the cart's firmware forces its own `DIR` afterwards, samples will sound wrong. In that case, upload with `--no-registers` and create the session with `smpak new --dir-page 1` to match the official layout.
+2. **Echo.** If you set the echo delay (CC90) on the cart higher than the session's echo reserve, the echo buffer can overwrite samples. Raise `--echo-reserve` if you use long delays.
+3. **Saving.** `--save` sends SysEx #9 (Save Settings). Its payload isn't documented, so the app assumes it has none.
+
+## Tests
+
+`python3 -m pytest` runs 42 tests: protocol encoding, a bit-exact BRR decoder fuzzed against an independent reference, the ripper against synthetic and real SPCs plus random-RAM fuzzing, tuning end to end, and uploads to a simulated cart with injected NAKs, dropped packets, corruption and WAITs.
