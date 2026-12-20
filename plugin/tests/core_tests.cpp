@@ -249,6 +249,26 @@ void test_passthrough_and_release() {
     CHECK(!o.empty() && o[0].data[1] == 99 && o[2].data[2] == 0 && o[3].data[2] == 0);
 }
 
+void test_corrode_with_glitch_stays_in_small_sample() {
+    // grains of 120 blocks = 1080 bytes: corrode can only use EDL 0 (4 bytes) inside them
+    auto s = SessionInfo::fromJson(sessionJson(3, 120, 6));
+    Engine e; e.setSession(s);
+    e.p.echo = true; e.p.delay = 6; e.p.glitch = 1.0; e.p.speed = 0;
+    run(e, 0.1);
+    e.noteOn(0, 57, 100);
+    run(e, 0.05);
+    e.p.corrode = true;
+    int esa = -1, maxEdlAfterEsa = -1, curEdl = -1;     // the delay in effect, not just the last message
+    for (auto& m : run(e, 3.0)) {
+        if (m.data[1] == 90) curEdl = m.data[2] >> 3;
+        if (isReg(m, Reg::ESA)) esa = regValOf(m, Reg::ESA);
+        if (esa >= 0) maxEdlAfterEsa = std::max(maxEdlAfterEsa, curEdl);
+    }
+    const SlotInfo* g = s.bySlot(10);
+    CHECK(esa >= int((g->addr + 255) >> 8) && (uint32_t(esa) << 8) + 4 <= g->addr + uint32_t(g->size));
+    CHECK(maxEdlAfterEsa <= 0);          // glitch must not grow the buffer past the sample
+}
+
 void test_force_echo_writes() {
     Engine e; e.setSession(SessionInfo::fromJson(sessionJson(2)));
     e.p.echo = true; e.p.forceEchoWrites = true;
@@ -275,7 +295,7 @@ void test_fir_design() {
 int main() {
     test_encoding(); test_session(); test_scheduler(); test_note_on_sequence();
     test_scan_speed_and_freeze(); test_echo_safety(); test_corrode_sequencing();
-    test_passthrough_and_release(); test_fir_design(); test_force_echo_writes();
+    test_passthrough_and_release(); test_fir_design(); test_force_echo_writes(); test_corrode_with_glitch_stays_in_small_sample();
     std::printf("%d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }

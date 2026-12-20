@@ -26,13 +26,14 @@ class WavData:
     samples: np.ndarray                 # float64 mono, -1..1
     loop: tuple[int, int] | None = None  # from a 'smpl' chunk: (start, end_exclusive)
     root_note: float | None = None       # from a 'smpl' chunk
+    frame_size: int | None = None        # wavetable frame size from a Serum-style 'clm ' chunk
 
 
 def read_wav(path) -> WavData:
     raw = open(path, "rb").read()
     if raw[:4] != b"RIFF" or raw[8:12] != b"WAVE":
         raise AudioError("not a RIFF/WAVE file")
-    pos, fmt, data, smpl = 12, None, None, None
+    pos, fmt, data, smpl, clm = 12, None, None, None, None
     while pos + 8 <= len(raw):
         cid, size = raw[pos:pos + 4], struct.unpack_from("<I", raw, pos + 4)[0]
         body = raw[pos + 8:pos + 8 + size]
@@ -42,6 +43,8 @@ def read_wav(path) -> WavData:
             data = body
         elif cid == b"smpl":
             smpl = body
+        elif cid == b"clm ":
+            clm = body
         pos += 8 + size + (size & 1)
     if fmt is None or data is None:
         raise AudioError("WAV is missing its fmt or data chunk")
@@ -79,7 +82,13 @@ def read_wav(path) -> WavData:
             ls, le = struct.unpack_from("<II", smpl, 36 + 8)
             if le > ls:
                 loop = (ls, min(le + 1, len(x)))   # smpl end is inclusive
-    return WavData(rate, x, loop, root)
+    frame_size = None
+    if clm is not None:                      # Serum writes e.g. "<!>2048 ..." into a 'clm ' chunk
+        import re
+        m = re.search(rb"<!>(\d+)", clm)
+        if m and 16 <= int(m.group(1)) <= 1 << 16:
+            frame_size = int(m.group(1))
+    return WavData(rate, x, loop, root, frame_size)
 
 
 def write_wav(path, pcm: np.ndarray, rate: int = NATIVE_RATE) -> None:

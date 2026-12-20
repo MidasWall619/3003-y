@@ -372,6 +372,21 @@ def cmd_crush(a):
     print(f"{len(slots)} slot(s) {slots[0]}–{slots[-1]}" + (f", group {group}" if group else ""))
 
 
+def cmd_wavetable(a):
+    from .lab import wavetable
+    sess = _load_session(a.session)
+    frames, notes = wavetable.load_frames(a.path, a.frame_size)
+    wt = wavetable.build(frames, a.frames, a.cycle, not a.no_interp, max_bytes=sess.capacity() - sess.used_bytes())
+    name = a.name or os.path.splitext(os.path.basename(a.path.rstrip("/\\")))[0]
+    slots = _add_series(sess, [(f"{name} wt {i}", d, 0, wt.root) for i, d in enumerate(wt.frames)],
+                        f"wt:{name}", f"wavetable:{name}")
+    sess.save(a.session)
+    for n in notes + wt.notes:
+        print(f"  {n}")
+    print(f"{len(slots)} frames in slots {slots[0]}–{slots[-1]} ({wt.size:,} bytes), group wt:{name}; "
+          f"plays up to {playback.note_name(wt.highest_note, False)}")
+
+
 def cmd_lab_preview(a):
     """Render a slot or a group through the S-DSP model (scan/freeze/echo) to a WAV."""
     from .lab import chip, stretch
@@ -536,6 +551,16 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--rot", type=float, default=0.08)
     s.add_argument("--root", type=float)
     s.set_defaults(fn=cmd_crush)
+
+    s = sub.add_parser("wavetable", help="Sound Lab: wavetable WAV or folder of single cycles -> morphing group")
+    s.add_argument("session")
+    s.add_argument("path")
+    s.add_argument("--name")
+    s.add_argument("--frames", type=int, default=32, help="frames to keep on the cart")
+    s.add_argument("--cycle", type=int, default=128, choices=[64, 128, 256], help="samples per cycle")
+    s.add_argument("--frame-size", type=int, help="frame size in the file (default: tag, else 2048)")
+    s.add_argument("--no-interp", action="store_true", help="pick frames instead of crossfading")
+    s.set_defaults(fn=cmd_wavetable)
 
     s = sub.add_parser("lab-preview", help="render a slot or group through the S-DSP model to WAV")
     s.add_argument("session")

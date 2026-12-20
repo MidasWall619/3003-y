@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QDou
                                QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
 
 from .. import audio, brr, playback
-from ..lab import chip, crush, stretch
+from ..lab import chip, crush, stretch, wavetable
 from ..session import Session, SessionError, Slot
 from . import theme
 from .widgets import WaveformView
@@ -44,6 +44,8 @@ class SoundLabDialog(QDialog):
         self.src_rate = 32000
         self.src_name = ""
         self.src_root: float | None = None
+        self.src_frame: int | None = None        # wavetable frame size tag of the loaded WAV
+        self.cycle_frames = None                 # frames from a folder of single cycles
         self.result = None           # (list[Slot] factory, preview audio)
         self.result_slots: list[Slot] = []
         self.worker = None
@@ -73,6 +75,7 @@ class SoundLabDialog(QDialog):
         self.tabs.addTab(self._stretch_tab(), "Stretch")
         self.tabs.addTab(self._crush_tab(), "Crush")
         self.tabs.addTab(self._echo_tab(), "Echo")
+        self.tabs.addTab(self._wavetable_tab(), "Wavetable")
         lay.addWidget(self.tabs, 1)
 
         self.out_wave = WaveformView()
@@ -300,6 +303,61 @@ class SoundLabDialog(QDialog):
         self.e_fir.currentTextChanged.connect(self._fir_changed)
         return w
 
+    def _wavetable_tab(self):
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        f = QFormLayout()
+        self.w_frame = QComboBox()
+        for label, v in (("Auto (tag, else 2048)", 0), ("2048", 2048), ("1024", 1024), ("512", 512), ("256", 256),
+                         ("Whole sound = one cycle", -1)):
+            self.w_frame.addItem(label, v)
+        f.addRow("Frame size in the file", self.w_frame)
+        self.w_count = QSpinBox()
+        self.w_count.setRange(2, 128)
+        self.w_count.setValue(32)
+        f.addRow("Frames on the cart", self.w_count)
+        self.w_cycle = QComboBox()
+        for c in (128, 256, 64):
+            self.w_cycle.addItem(f"{c} samples ({32000 // c} Hz native, up to "
+                                 f"{playback.note_name(12 * __import__('math').log2(32000 / c / 440) + 69 + 24, False)})", c)
+        f.addRow("Cycle length", self.w_cycle)
+        self.w_interp = QCheckBox("Crossfade between source frames")
+        self.w_interp.setChecked(True)
+        f.addRow("", self.w_interp)
+        b_dir = QPushButton("Load a folder of single-cycle WAVs…")
+        b_dir.clicked.connect(self._load_cycles)
+        f.addRow("", b_dir)
+        lay.addLayout(f, 1)
+        tip = QLabel("Turns a wavetable (Serum-style WAV, or a folder of single cycles) into looping one-cycle "
+                     "slots. In the plug-in, set Scan to Manual and the Position knob morphs through the table "
+                     "while a note is held. The preview sweeps the whole table once.")
+        tip.setObjectName("dim")
+        tip.setWordWrap(True)
+        lay.addWidget(tip, 1)
+        for x in (self.w_frame, self.w_count, self.w_cycle, self.w_interp):
+            sig = getattr(x, "valueChanged", None) or getattr(x, "currentIndexChanged", None) or x.toggled
+            sig.connect(lambda *_: self._invalidate())
+        return w
+
+    def _load_cycles(self):
+        from PySide6.QtWidgets import QFileDialog as FD
+        d = FD.getExistingDirectory(self, "Folder of single-cycle WAVs")
+        if not d:
+            return
+        try:
+            frames, _ = wavetable.load_frames(d)
+        except ValueError as e:
+            self.info.setText(str(e))
+            return
+        self.cycle_frames = frames
+        name = os.path.basename(d.rstrip("/\\"))
+        self._set_source(frames.reshape(-1), 44100, name, None)
+        self.src_combo.blockSignals(True)
+        self.src_combo.addItem(f"Cycles: {name}", None)
+        self.src_combo.setCurrentIndex(self.src_combo.count() - 1)
+        self.src_combo.blockSignals(False)
+        self.tabs.setCurrentIndex(3)
+
     def _fir_changed(self, name):
         if name.startswith("Freeze"):
             self.e_fb.setValue(127)
@@ -310,6 +368,7 @@ class SoundLabDialog(QDialog):
         sl = self.src_combo.currentData()
         if sl is None:
             return
+        self.src_frame, self.cycle_frames = None, None
         s = self.session.get(sl)
         loops = 2 if s.loop_block is not None else 0
         self._set_source(brr.decode(s.brr, s.loop_block, loops) / 32768.0, 32000, s.name, s.root)
@@ -321,6 +380,7 @@ class SoundLabDialog(QDialog):
 
     def load_wav(self, path):
         w = audio.read_wav(path)
+        self.src_frame, self.cycle_frames = w.frame_size, None
         name = os.path.splitext(os.path.basename(path))[0]
         self.src_combo.blockSignals(True)
         self.src_combo.addItem(f"WAV: {name}", None)
@@ -368,6 +428,21 @@ class SoundLabDialog(QDialog):
             notes = p.notes
         elif tab == 1:
             slots, group, notes = self._crush_job(x, rate, name)
+        elif tab == 3:
+            if self.cycle_frames is not None:
+                frames = self.cycle_frames
+            else:
+                fs = self.w_frame.currentData()
+                size = len(x) if fs == -1 else wavetable.detect_frame_size(len(x), fs or self.src_frame)
+                frames = wavetable.split_frames(x, size)
+            wt = wavetable.build(frames, self.w_count.value(), self.w_cycle.currentData(),
+                                 self.w_interp.isChecked(), max_bytes=free)
+            slots = [(f"{name} wt {i}", d, 0, wt.root) for i, d in enumerate(wt.frames)]
+            group = f"wt:{name}"
+            gsec = wt.cycle / 32000
+            n = len(wt.frames)
+            scan = stretch.scan_positions(n, gsec, n * gsec / secs, secs, 0.0, loop=False)
+            notes = wt.notes + [f"from {wt.source_frames} source frames"]
         else:
             room = Session(echo_reserve_edl=self.e_edl.value()).capacity()
             p = audio.prepare(audio.WavData(rate, x), audio.PrepOptions(root=self.src_root, no_loop=True,

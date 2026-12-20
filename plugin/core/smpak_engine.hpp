@@ -549,7 +549,8 @@ private:
             glitchClock_ += dt * (1 + 15 * p.glitch);           // 1..16 jumps per second
             if (glitchClock_ >= 1.0) {
                 glitchClock_ = 0;
-                setEdl(1 + int(rnd() % uint32_t(std::max(edlCap, 1))));
+                // never larger than the cap: with corrode on, the buffer must stay inside the sample
+                setEdl(edlCap <= 0 ? 0 : 1 + int(rnd() % uint32_t(edlCap)));
             }
         } else if (pendingEdl_ < 0) {
             setEdl(std::min(std::clamp(p.delay, 0, 15), edlCap));

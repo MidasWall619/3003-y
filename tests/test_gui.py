@@ -263,3 +263,21 @@ def test_hardware_check_dialog_end_to_end(app, no_prompts):
     assert clicks == 6 and d.profile.dir_mode == "cc" and d.profile.echo == "ok"
     assert "Done" in d.title.text() and "Voice mask in MSB” OFF" in d.text.text()
     d.accept()
+
+
+def test_sound_lab_wavetable_tab(app, tmp_path):
+    from smpak.gui.lab_dialog import SoundLabDialog
+    from tests.test_wavetable import morph_table, write_serum
+    p = tmp_path / "wt.wav"
+    write_serum(p, morph_table(16, 2048) * 0.8, 2048)
+    s = Session()
+    d = SoundLabDialog(s, _NullPlayer())
+    d.load_wav(str(p))
+    d.tabs.setCurrentIndex(3)
+    d.w_count.setValue(24)
+    d.secs.setValue(2)
+    d.render()
+    wait_until(app, lambda: d.worker is None, 60)
+    assert d.b_add.isEnabled() and "24 frames" in d.info.text() and "16 source frames" in d.info.text()
+    d._add()
+    assert len(d.result_slots) == 24 and d.result_slots[0].group == "wt:wt"
