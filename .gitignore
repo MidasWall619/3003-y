@@ -10,3 +10,5 @@ dist/
 *.syx
 *.so
 *.pyd
+build-plugin*/
+plugin/build*/

@@ -66,10 +66,72 @@ jobs:
             dist/*-setup.exe
             dist/*-portable.zip
 
+  engine-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Engine core tests (ASan + UBSan)
+        run: |
+          set -o pipefail
+          g++ -std=c++17 -O1 -g -Wall -Wextra -fsanitize=address,undefined -o core_tests plugin/tests/core_tests.cpp 2>&1 | tee build.log
+          ./core_tests
+      - name: Engine simulator + replay through the S-DSP model
+        run: |
+          set -o pipefail
+          g++ -std=c++17 -O2 -Wall -Wextra -o smpak_sim plugin/tools/smpak_sim.cpp 2>&1 | tee -a build.log
+          python -m pip install numpy pytest
+          SMPAK_SIM=$PWD/smpak_sim python -m pytest -q tests/test_engine_replay.py tests/test_lab.py
+      - name: Report compiler errors
+        if: failure()
+        run: python packaging/annotate_errors.py build.log
+
+  plugin-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Build universal VST3/AU/standalone + .pkg
+        run: |
+          set -o pipefail
+          ./packaging/build_plugin_mac.sh 2>&1 | tee build.log
+      - name: Report compiler errors
+        if: failure()
+        run: python packaging/annotate_errors.py build.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smpak-engine-macos
+          path: dist/*.pkg
+
+  plugin-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Build VST3 + standalone
+        shell: bash
+        run: |
+          set -o pipefail
+          cmake -S plugin -B build-plugin 2>&1 | tee build.log
+          cmake --build build-plugin --config Release --target SmpakEngine_VST3 SmpakEngine_Standalone -j 4 2>&1 | tee -a build.log
+      - name: Report compiler errors
+        if: failure()
+        shell: bash
+        run: python packaging/annotate_errors.py build.log
+      - name: Installer
+        run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\plugin_windows.iss'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smpak-engine-windows
+          path: dist/*.exe
+
   release:
     # Only when you run the workflow by hand with "publish" ticked.
     if: github.event_name == 'workflow_dispatch' && inputs.publish
-    needs: [macos, windows]
+    needs: [macos, windows, plugin-macos, plugin-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -87,4 +149,4 @@ jobs:
           gh release delete smpak-latest --repo "$REPO" --yes --cleanup-tag || true
           gh release create smpak-latest dist/* --repo "$REPO" --target "$GITHUB_SHA" \
             --title "smpak (latest build)" \
-            --notes "Mac (Apple Silicon): open the .dmg and drag smpak to Applications. First launch: if macOS blocks it, open System Settings > Privacy & Security and click Open Anyway. Windows: run the setup .exe (SmartScreen: More info > Run anyway), or unzip the portable build."
+            --notes "smpak app — Mac (Apple Silicon): open the .dmg and drag smpak to Applications. smpak Engine plug-in — Mac: run the .pkg (VST3 + AU + standalone); Windows: run smpak-Engine setup. First launch: if macOS blocks it, open System Settings > Privacy & Security and click Open Anyway. Windows: run the setup .exe (SmartScreen: More info > Run anyway), or unzip the portable build."
