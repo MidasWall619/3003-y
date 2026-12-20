@@ -120,6 +120,44 @@ hardware tricks before they touch the cart.
 
 The same tools are on the command line: `smpak grains`, `smpak stretch`, `smpak crush`, `smpak lab-preview`.
 
+## smpak Engine — the plug-in (VST3 / AU / standalone)
+
+Plays the cart live from your DAW: notes, automation and the Sound Lab tricks, in real time.
+
+**Setup in Ableton Live**
+1. Install `smpak-Engine-…-mac.pkg` (VST3 + AU + standalone) or the Windows setup, then rescan plug-ins.
+2. Upload a session to the cart with smpak as usual.
+3. Put **smpak Engine** on a MIDI track. Pick the cart's MIDI port at the top, then **Load session…** and choose
+   the *same* `.json` you uploaded (it's saved inside your Live set from then on).
+4. Pick a **source** (a grain group, a crush series, or a single slot) and play. The sound comes out of the
+   SNES: record it through your audio interface.
+
+**What it does**
+- **Engine voices:** reserves 1–4 of the cart's voices (the cart keeps the rest for normal MIDI) and plays
+  them directly through the sound chip's registers.
+- **Source & time:** *Forward / Ping-pong / Random / Manual* scanning through a grain group. **Speed 0 freezes
+  forever**, negative speeds run backwards, and *Manual* turns **Position** into a transwave/wave-scan knob.
+  *Spray* jitters the grain choice. Pitch is independent of all of this.
+- **Voice:** volume, pan, bend range and the S-DSP's own ADSR (shown in real times).
+- **Echo:** delay (kept inside the session's echo reserve), feedback, level, *filter in the loop* (presets, or
+  Tone + Resonance), **Freeze** (FIR 127/2 + feedback 127 = 0.99994 per pass), **Glitch** (random delay jumps),
+  **Corrode** (the echo buffer aimed inside the sample being played — re-upload in smpak to restore it),
+  and *Let it scream* to lift the runaway-feedback limiter. Every knob is automatable.
+- A write scheduler keeps everything under the cart's ~1500 register writes/s (merges repeats, sends notes
+  first), and MIDI goes to the cart from its own thread at exact timestamps.
+
+**First time on real hardware — please check**
+- If engine notes don't sound but normal MIDI does, toggle **Voice mask in MSB** (the docs don't say which
+  NRPN#4 byte holds the voice mask).
+- Echo assumes the cart has echo writes enabled; if the echo is silent, turn the echo on once from smpak or the
+  official app.
+- Grain switching happens at each grain's loop point (that's the SNES's own behaviour) — confirm it sounds as
+  smooth as in the Sound Lab preview.
+
+The engine core is dependency-free C++ (`plugin/core`), tested with 523 checks and by replaying its MIDI
+output through the S-DSP model (`tests/test_engine_replay.py`): frozen grains stay within 10 cents, an 8×
+stretch switches material within 0.25 s of the predicted time, and corrode never writes outside its sample.
+
 ## How it talks to the cart
 
 Everything follows the published protocol at supermidipak.com/doc:
@@ -149,4 +187,4 @@ The protocol is documented, but a few firmware behaviours aren't:
 
 ## Tests
 
-`python3 -m pytest` runs 69 tests: protocol encoding, a bit-exact BRR decoder fuzzed against an independent reference, the ripper against synthetic and real SPCs plus random-RAM fuzzing, tuning end to end, and uploads to a simulated cart with injected NAKs, dropped packets, corruption and WAITs, plus headless playtests of the app (import, rip, edit, swap, save/load, upload, cancel, audition pitch).
+`python3 -m pytest` runs 74 tests (plus 523 C++ engine checks): protocol encoding, a bit-exact BRR decoder fuzzed against an independent reference, the ripper against synthetic and real SPCs plus random-RAM fuzzing, tuning end to end, and uploads to a simulated cart with injected NAKs, dropped packets, corruption and WAITs, plus headless playtests of the app (import, rip, edit, swap, save/load, upload, cancel, audition pitch).
