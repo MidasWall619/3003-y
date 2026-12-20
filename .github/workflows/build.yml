@@ -89,6 +89,8 @@ jobs:
 
   plugin-macos:
     runs-on: macos-15
+    permissions:
+      contents: write          # publishes editor screenshots to the ci-snapshots branch
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -100,6 +102,26 @@ jobs:
       - name: Report compiler errors
         if: failure()
         run: python packaging/annotate_errors.py build.log
+      - name: Editor screenshots
+        run: |
+          set -o pipefail
+          python -m pip install numpy
+          python packaging/snapshot_session.py snap-session.json
+          cmake -S plugin -B build-snap -DSMPAK_BUILD_SNAPSHOT=ON -DCMAKE_BUILD_TYPE=Release 2>&1 | tee snap.log
+          cmake --build build-snap --target SmpakSnapshot -j 4 2>&1 | tee -a snap.log
+          "$(find build-snap -name SmpakSnapshot -type f -perm -u+x | head -1)" snapshots snap-session.json
+      - name: Report snapshot build errors
+        if: failure()
+        run: python packaging/annotate_errors.py snap.log
+      - name: Publish screenshots to the ci-snapshots branch
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          cd snapshots
+          git init -q -b ci-snapshots
+          git config user.name "smpak CI"; git config user.email "ci@users.noreply.github.com"
+          echo "Plug-in editor screenshots from ${GITHUB_SHA}" > README.md
+          git add -A && git commit -q -m "screenshots for ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-snapshots
       - uses: actions/upload-artifact@v4
         with:
           name: smpak-engine-macos

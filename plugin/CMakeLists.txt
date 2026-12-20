@@ -51,3 +51,14 @@ target_compile_definitions(SmpakEngine PUBLIC
   _USE_MATH_DEFINES=1)
 target_link_libraries(SmpakEngine PRIVATE juce::juce_audio_utils
   PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
+
+# Dev tool: renders the editor to PNG (CI screenshots). Not part of the plug-in.
+option(SMPAK_BUILD_SNAPSHOT "Build the editor snapshot tool" OFF)
+if(SMPAK_BUILD_SNAPSHOT)
+  juce_add_console_app(SmpakSnapshot PRODUCT_NAME "SmpakSnapshot")
+  target_sources(SmpakSnapshot PRIVATE tools/SmpakSnapshot.cpp src/PluginProcessor.cpp src/PluginEditor.cpp)
+  target_include_directories(SmpakSnapshot PRIVATE src core)
+  target_compile_definitions(SmpakSnapshot PRIVATE JucePlugin_Name="smpak Engine"
+    JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_STANDALONE_APPLICATION=1 _USE_MATH_DEFINES=1)
+  target_link_libraries(SmpakSnapshot PRIVATE juce::juce_audio_utils juce::juce_recommended_config_flags)
+endif()

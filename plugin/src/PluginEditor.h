@@ -56,6 +56,7 @@ public:
     ~SmpakEngineEditor() override;
     void paint(juce::Graphics&) override;
     void resized() override;
+    void refreshNow() { timerCallback(); }   // used by the snapshot tool
 
 private:
     SmpakEngineProcessor& proc;
