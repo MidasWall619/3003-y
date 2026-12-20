@@ -68,15 +68,20 @@ private:
     juce::TextButton refresh { "Rescan" }, loadSession { "Load session..." };
     std::unique_ptr<juce::FileChooser> chooser;
 
-    Toggle engineOn, echoOn, freeze, corrode, scream, hostOut;
+    Toggle engineOn, echoOn, freeze, corrode, scream, hostOut, maskMsb, forceFlg;
     Choice scanMode, firPreset;
-    Knob speed, spray, voices, channel;
+    Knob speed, spray, voices;
+    juce::Slider channel { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft }, rate { juce::Slider::LinearBar, juce::Slider::TextBoxLeft };
+    juce::Label channelLabel, cartLabel;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> channelAtt, rateAtt;
     PositionBar position;
     Knob volume, pan, bend, attack, decay, sl, sr;
     Knob delay, feedback, wet, tone, res, glitch;
 
     int seenVersion = -1;
-    juce::Rectangle<int> scanArea, voiceArea, echoArea;
+    bool wasConnected = false;
+    int connectedWidth() const;
+    juce::Rectangle<int> scanArea, voiceArea, echoArea, cartArea;
 
     void timerCallback() override;
     void refreshPorts();

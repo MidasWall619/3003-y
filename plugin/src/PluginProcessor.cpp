@@ -55,7 +55,12 @@ void MidiSender::run() {
 
 // ===================================================================== parameters
 namespace {
-juce::String ms(double v) { return v >= 1e8 ? juce::String("∞") : v >= 1000 ? juce::String(v / 1000.0, 1) + " s" : juce::String((int) v) + " ms"; }
+juce::String ms(double v) { return v >= 1e8 ? juce::String("hold") : v >= 1000 ? juce::String(v / 1000.0, 1) + " s" : juce::String((int) v) + " ms"; }
+juce::String pct(float v, int) { return juce::String(juce::roundToInt(v * 100)) + "%"; }
+juce::String panText(float v, int) {
+    int k = juce::roundToInt(v * 100);
+    return k == 0 ? juce::String("C") : (k < 0 ? "L" : "R") + juce::String(std::abs(k));
+}
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout SmpakEngineProcessor::createLayout() {
@@ -86,8 +91,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout SmpakEngineProcessor::create
     f("position", "Position", { 0.0f, 1.0f }, 0.0f, [](float v, int) { return String(int(v * 100)) + "%"; });
     f("spray", "Spray", { 0.0f, 1.0f }, 0.0f, [](float v, int) { return String(int(v * 100)) + "%"; });
     i("voices", "Engine voices used", 1, 4, 2);
-    f("volume", "Volume", { 0.0f, 1.0f }, 0.8f);
-    f("pan", "Pan", { -1.0f, 1.0f }, 0.0f);
+    f("volume", "Volume", { 0.0f, 1.0f }, 0.8f, pct);
+    f("pan", "Pan", { -1.0f, 1.0f }, 0.0f, panText);
     f("bend", "Bend range", { 0.0f, 24.0f, 1.0f }, 2.0f, [](float v, int) { return String(int(v)) + " st"; });
     i("attack", "Attack", 0, 15, 15, [](int v, int) { return ms(attackMs()[v]); });
     i("decay", "Decay", 0, 7, 7, [](int v, int) { return ms(decayMs()[v]); });
@@ -100,14 +105,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout SmpakEngineProcessor::create
     StringArray firs;
     for (int k = 0; k < FIR_COUNT; k++) firs.add(firPresetName(k));
     c("fir", "Echo filter", firs, FIR_CLEAN);
-    f("tone", "Echo tone", { 0.0f, 1.0f }, 1.0f);
-    f("res", "Echo resonance", { 0.0f, 1.0f }, 0.0f);
+    f("tone", "Echo tone", { 0.0f, 1.0f }, 1.0f, pct);
+    f("res", "Echo resonance", { 0.0f, 1.0f }, 0.0f, pct);
     b("freeze", "Echo freeze", false);
     f("glitch", "Echo glitch", { 0.0f, 1.0f }, 0.0f, [](float v, int) { return v <= 0 ? String("off") : String(1 + 15 * v, 1) + " /s"; });
     b("corrode", "Corrode", false);
     b("scream", "Allow runaway feedback", false);
-    f("rate", "Max writes/s", { 200.0f, 1500.0f, 50.0f }, 1200.0f);
+    f("rate", "Max writes/s", { 200.0f, 1500.0f, 50.0f }, 1200.0f, [](float v, int) { return juce::String((int) v) + " writes/s"; });
     b("msb", "Voice mask in MSB (NRPN#4)", false);
+    b("flg", "Force echo writes (FLG)", false);
     b("hostout", "Also send MIDI to host", false);
     return l;
 }
@@ -168,6 +174,7 @@ void SmpakEngineProcessor::syncParams() {
     p.scream = v("scream") > 0.5f;
     p.writeRate = v("rate");
     p.maskInMsb = v("msb") > 0.5f;
+    p.forceEchoWrites = v("flg") > 0.5f;
 }
 
 void SmpakEngineProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {

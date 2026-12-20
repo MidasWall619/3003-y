@@ -249,6 +249,17 @@ void test_passthrough_and_release() {
     CHECK(!o.empty() && o[0].data[1] == 99 && o[2].data[2] == 0 && o[3].data[2] == 0);
 }
 
+void test_force_echo_writes() {
+    Engine e; e.setSession(SessionInfo::fromJson(sessionJson(2)));
+    e.p.echo = true; e.p.forceEchoWrites = true;
+    int flg = 0, val = -1;
+    for (auto& m : run(e, 1.0)) if (isReg(m, Reg::FLG)) { flg++; val = regValOf(m, Reg::FLG); }
+    CHECK(flg == 1 && val == 0);                              // sent once, echo writes enabled
+    Engine q; q.setSession(SessionInfo::fromJson(sessionJson(2))); q.p.echo = true;
+    int none = 0; for (auto& m : run(q, 0.5)) none += isReg(m, Reg::FLG);
+    CHECK(none == 0);                                         // never touched unless asked
+}
+
 void test_fir_design() {
     for (double tone : {0.0, 0.3, 0.7, 1.0}) {
         Fir f = firDesign(tone, 0);
@@ -264,7 +275,7 @@ void test_fir_design() {
 int main() {
     test_encoding(); test_session(); test_scheduler(); test_note_on_sequence();
     test_scan_speed_and_freeze(); test_echo_safety(); test_corrode_sequencing();
-    test_passthrough_and_release(); test_fir_design();
+    test_passthrough_and_release(); test_fir_design(); test_force_echo_writes();
     std::printf("%d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }

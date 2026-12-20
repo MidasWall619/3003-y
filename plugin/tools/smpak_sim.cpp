@@ -35,6 +35,7 @@ static void setParam(Params& p, const std::string& k, double v) {
         {"glitch", [&](double x) { p.glitch = x; }}, {"corrode", [&](double x) { p.corrode = x != 0; }},
         {"scream", [&](double x) { p.scream = x != 0; }}, {"channel", [&](double x) { p.basicChannel = int(x); }},
         {"rate", [&](double x) { p.writeRate = x; }}, {"slot", [&](double x) { p.manualSlot = int(x); }},
+        {"flg", [&](double x) { p.forceEchoWrites = x != 0; }}, {"msb", [&](double x) { p.maskInMsb = x != 0; }},
     };
     auto it = m.find(k);
     if (it == m.end()) throw std::runtime_error("unknown param " + k);

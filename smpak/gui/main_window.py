@@ -34,6 +34,7 @@ class MainWindow(QMainWindow):
         self.resize(1280, 800)
         self._build()
         self.refresh_ports()
+        self.apply_profile()
         if path:
             self.open_session(path)
         self.refresh_all()
@@ -61,6 +62,7 @@ class MainWindow(QMainWindow):
         act("Rip SPC…", lambda: self.import_spc())
         tb.addSeparator()
         act("Sound Lab…", lambda: self.open_lab())
+        act("Hardware check…", lambda: self.hardware_check())
 
         split = QSplitter(Qt.Horizontal)
         self.setCentralWidget(split)
@@ -211,6 +213,10 @@ class MainWindow(QMainWindow):
         self.set_regs.setChecked(True)
         self.set_regs.setToolTip("Sends DIR/ESA register CCs after the upload. Untick if your firmware manages them.")
         cf.addRow(self.set_regs)
+        self.profile_lbl = QLabel()
+        self.profile_lbl.setObjectName("dim")
+        self.profile_lbl.setWordWrap(True)
+        cf.addRow(self.profile_lbl)
         rl.addWidget(cart)
 
         self.b_upload = QPushButton("Upload to cart")
@@ -543,6 +549,43 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Added {len(dlg.result_slots)} slots" + (f" as group “{g}”" if g else ""), 6000)
         return dlg
 
+    # ---- cart profile (from the hardware check)
+    def cart_profile(self):
+        from ..hwcheck import Profile
+        raw = self.settings.value("cart_profile", "")
+        try:
+            return Profile.from_json(raw) if raw else None
+        except (ValueError, TypeError):
+            return None
+
+    def apply_profile(self):
+        p = self.cart_profile()
+        if not p:
+            self.profile_lbl.setText("Not checked yet — run Hardware check… once with the cart connected.")
+            return
+        if p.dir_mode == "page1":
+            self.set_regs.setChecked(False)
+            if not self.session.slots and self.session.dir_page != 1:
+                self.session.dir_page = 1
+                self.refresh_memory()
+        self.profile_lbl.setText("Checked ✓  " + ("official layout" if p.dir_mode == "page1" else "smpak layout")
+                                 + (" · mask MSB" if p.mask_in_msb else "") + (" · force echo" if p.echo == "needs_flg" else ""))
+        self.profile_lbl.setToolTip(p.summary())
+
+    def hardware_check(self):
+        from .hwcheck_dialog import HardwareCheckDialog
+        if self.worker is not None:
+            return
+        try:
+            dlg = HardwareCheckDialog(self.port.currentText(), self.dev.value(), self.chan.value() - 1, self)
+        except Exception as e:  # noqa: BLE001 — port problems
+            QMessageBox.warning(self, "Can't open the cart's port", str(e))
+            return
+        if dlg.exec() and dlg.profile:
+            self.settings.setValue("cart_profile", dlg.profile.to_json())
+            self.apply_profile()
+        return dlg
+
     # drag & drop
     def dragEnterEvent(self, e):
         if e.mimeData().hasUrls():
@@ -575,6 +618,9 @@ class MainWindow(QMainWindow):
     def new_session(self):
         if self._confirm_discard():
             self.session, self.path, self.dirty = Session(), None, False
+            p = self.cart_profile()
+            if p and p.dir_mode == "page1":
+                self.session.dir_page = 1
             self.refresh_all()
 
     def open_session(self, path: str | None = None):

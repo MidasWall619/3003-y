@@ -201,6 +201,7 @@ struct Params {
     bool corrode = false;
     bool scream = false;           // allow runaway (loop gain >= 1) feedback
     bool maskInMsb = false;        // NRPN#4 byte convention
+    bool forceEchoWrites = false;  // write FLG=0 (echo writes on) when echo starts — per the hardware check
     double writeRate = 1200;
 };
 
@@ -491,6 +492,8 @@ private:
         }
         if (!hasSession_) { status = "Load the session that's on the cart to use echo safely"; return; }
         int normalEsa = session_.echoStart() >> 8;
+        if (p.forceEchoWrites && !flgSent_) { sched_.rawReg(Reg::FLG, 0, 0x00, bc); flgSent_ = true; }
+        if (!p.forceEchoWrites) flgSent_ = false;
         if (!echoInit_) {
             echoInit_ = true;
             curEdl_ = -1; curEsa_ = -1; corrodeOn_ = false;
@@ -555,6 +558,7 @@ private:
     }
 
     int pendingEdl_ = -1;
+    bool flgSent_ = false;
     uint64_t pendingEdlAt_ = 0;
 
     void setEdl(int edl) {

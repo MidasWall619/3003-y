@@ -133,8 +133,9 @@ SmpakEngineEditor::SmpakEngineEditor(SmpakEngineProcessor& p)
     : AudioProcessorEditor(&p), proc(p), s(p.apvts),
       engineOn(s, "engine", "Engine voices"), echoOn(s, "echo", "Echo"), freeze(s, "freeze", "Freeze"),
       corrode(s, "corrode", "Corrode"), scream(s, "scream", "Let it scream"), hostOut(s, "hostout", "MIDI to host"),
+      maskMsb(s, "msb", "Voice mask in MSB"), forceFlg(s, "flg", "Force echo writes"),
       scanMode(s, "scan", "Scan"), firPreset(s, "fir", "Filter in the loop"),
-      speed(s, "speed", "Speed"), spray(s, "spray", "Spray"), voices(s, "voices", "Voices"), channel(s, "channel", "Channel"),
+      speed(s, "speed", "Speed"), spray(s, "spray", "Spray"), voices(s, "voices", "Voices"),
       position(s),
       volume(s, "volume", "Volume"), pan(s, "pan", "Pan"), bend(s, "bend", "Bend"), attack(s, "attack", "Attack"),
       decay(s, "decay", "Decay"), sl(s, "sl", "Sustain"), sr(s, "sr", "Sus. time"),
@@ -151,16 +152,30 @@ SmpakEngineEditor::SmpakEngineEditor(SmpakEngineProcessor& p)
     meters.setFont(juce::Font(juce::FontOptions(12.0f)));
     for (juce::Component* c : std::initializer_list<juce::Component*> {
              &title, &portLabel, &port, &refresh, &loadSession, &sessionLabel, &source, &status, &meters,
-             &engineOn, &echoOn, &freeze, &corrode, &scream, &hostOut, &scanMode, &firPreset, &speed, &spray, &voices,
-             &channel, &position, &volume, &pan, &bend, &attack, &decay, &sl, &sr, &delay, &feedback, &wet, &tone,
+             &engineOn, &echoOn, &freeze, &corrode, &scream, &hostOut, &maskMsb, &forceFlg, &scanMode, &firPreset,
+             &speed, &spray, &voices, &channel, &channelLabel, &cartLabel, &rate, &position, &volume, &pan, &bend, &attack, &decay, &sl, &sr, &delay, &feedback, &wet, &tone,
              &res, &glitch })
         addAndMakeVisible(c);
 
+    channelAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(s, "channel", channel);
+    rateAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(s, "rate", rate);
+    channel.setTextBoxStyle(juce::Slider::TextBoxLeft, false, 40, 24);
+    rate.setTextBoxStyle(juce::Slider::TextBoxLeft, false, 0, 0);
+    rate.setColour(juce::Slider::trackColourId, col::accent.withAlpha(0.45f));
+    rate.setTooltip("Upper limit for register writes per second (the cart manages about 1500)");
+    channelLabel.setText("Basic channel", juce::dontSendNotification);
+    channelLabel.setColour(juce::Label::textColourId, col::dim);
+    channelLabel.setFont(juce::Font(juce::FontOptions(12.0f)));
+    cartLabel.setText("CART  (from smpak's Hardware check)", juce::dontSendNotification);
+    cartLabel.setColour(juce::Label::textColourId, col::dim);
+    cartLabel.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+    maskMsb.button.setTooltip("Which NRPN#4 byte carries the voice mask. The Hardware check in smpak tells you.");
+    forceFlg.button.setTooltip("Switch the cart's echo writes on when echo starts (needed if the echo stays silent).");
     port.setTextWhenNothingSelected("choose the cart's MIDI port");
     port.onChange = [this] {
         auto name = port.getText();
-        if (name.isNotEmpty() && name != proc.portName() && !proc.openPort(name))
-            status.setText("Couldn't open " + name, juce::dontSendNotification);
+        if (name.isEmpty() || name == proc.portName()) return;
+        status.setText(proc.openPort(name) ? juce::String() : "Couldn't open " + name, juce::dontSendNotification);
     };
     refresh.onClick = [this] { refreshPorts(); };
     loadSession.onClick = [this] {
@@ -170,7 +185,8 @@ SmpakEngineEditor::SmpakEngineEditor(SmpakEngineProcessor& p)
                                  auto f = fc.getResult();
                                  if (f == juce::File()) return;
                                  juce::String err;
-                                 if (!proc.loadSession(f, err)) status.setText("Session: " + err, juce::dontSendNotification);
+                                 status.setText(proc.loadSession(f, err) ? juce::String() : "Session: " + err,
+                                                juce::dontSendNotification);
                              });
     };
     source.setTextWhenNothingSelected("load a session to pick a source");
@@ -243,9 +259,14 @@ void SmpakEngineEditor::timerCallback() {
                  juce::String(m.loopGain.load(), 3);
     if (m.dropped.load() > 0) meter += "   dropped " + juce::String(m.dropped.load());
     meters.setText(meter, juce::dontSendNotification);
+    bool connected = proc.portName().isNotEmpty();
+    if (connected != wasConnected) { wasConnected = connected; resized(); }
+    port.setColour(juce::ComboBox::outlineColourId, connected ? col::green : col::red);
+    portLabel.setText(connected ? "Cart" : "Cart (not connected)", juce::dontSendNotification);
     auto st = proc.engineStatus();
-    if (proc.portName().isEmpty()) st = "Not connected: choose the Super MIDI Pak's MIDI port above.";
-    if (st.isNotEmpty() || status.getText().startsWith("Not connected")) status.setText(st, juce::dontSendNotification);
+    if (st.isEmpty() && !connected) st = "Choose the Super MIDI Pak's MIDI port to play the cart.";
+    if (st != status.getText() && !status.getText().startsWith("Couldn't") && !status.getText().startsWith("Session:"))
+        status.setText(st, juce::dontSendNotification);
 }
 
 void SmpakEngineEditor::paint(juce::Graphics& g) {
@@ -264,11 +285,17 @@ void SmpakEngineEditor::paint(juce::Graphics& g) {
     box(scanArea, "Source & time", col::green);
     box(voiceArea, "Voice", col::blue);
     box(echoArea, "Echo", col::red);
+    if (!cartArea.isEmpty()) {
+        g.setColour(col::border);
+        g.drawHorizontalLine(cartArea.getY() - 6, (float) cartArea.getX(), (float) cartArea.getRight());
+    }
     g.setColour(col::dim);
     g.setFont(juce::Font(juce::FontOptions(11.0f)));
-    g.drawText("speed 0 = freeze forever  ·  negative = backwards  ·  sound comes out of the SNES",
+    g.drawText("speed 0 = freeze forever  |  negative speed = backwards  |  the sound comes out of the SNES",
                getLocalBounds().removeFromBottom(18).reduced(12, 0), juce::Justification::centredRight);
 }
+
+int SmpakEngineEditor::connectedWidth() const { return proc.portName().isEmpty() ? 140 : 40; }
 
 void SmpakEngineEditor::layoutRow(juce::Rectangle<int> r, std::initializer_list<juce::Component*> items) {
     int w = r.getWidth() / (int) items.size();
@@ -279,7 +306,7 @@ void SmpakEngineEditor::resized() {
     auto r = getLocalBounds().reduced(12);
     auto top = r.removeFromTop(30);
     title.setBounds(top.removeFromLeft(150));
-    portLabel.setBounds(top.removeFromLeft(36));
+    portLabel.setBounds(top.removeFromLeft(connectedWidth()));
     port.setBounds(top.removeFromLeft(220));
     top.removeFromLeft(6);
     refresh.setBounds(top.removeFromLeft(70));
@@ -307,10 +334,22 @@ void SmpakEngineEditor::resized() {
     position.setBounds(a.removeFromTop(34));
     a.removeFromTop(8);
     auto rowA = a.removeFromTop(48);
-    scanMode.setBounds(rowA.removeFromLeft(rowA.getWidth() / 2).reduced(4, 0));
-    channel.setBounds(rowA.reduced(4, 0));
+    scanMode.setBounds(rowA.reduced(4, 0));
     a.removeFromTop(8);
     layoutRow(a.removeFromTop(110), { &speed, &spray, &voices });
+    // cart settings, pinned to the bottom of the panel
+    auto c = a.removeFromBottom(juce::jmin(a.getHeight(), 118));
+    cartArea = c;
+    cartLabel.setBounds(c.removeFromTop(18));
+    auto cr = c.removeFromTop(28);
+    channelLabel.setBounds(cr.removeFromLeft(96));
+    channel.setBounds(cr.removeFromLeft(120));
+    c.removeFromTop(6);
+    auto tr = c.removeFromTop(28);
+    maskMsb.setBounds(tr.removeFromLeft(tr.getWidth() / 2).reduced(3, 0));
+    forceFlg.setBounds(tr.reduced(3, 0));
+    c.removeFromTop(6);
+    rate.setBounds(c.removeFromTop(24).reduced(3, 0));
 
     auto v = voiceArea.reduced(12).withTrimmedTop(18);
     int vh = juce::jmin(110, (v.getHeight() - 8) / 3);

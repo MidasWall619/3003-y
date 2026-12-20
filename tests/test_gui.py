@@ -246,3 +246,20 @@ def test_sound_lab_every_mode(app, tmp_path):
     for x in sl:
         s.put(x)
     s.plan()       # fits
+
+
+def test_hardware_check_dialog_end_to_end(app, no_prompts):
+    from smpak.gui.hwcheck_dialog import HardwareCheckDialog
+    from smpak.transport import VirtualCart
+    cart = VirtualCart()
+    d = HardwareCheckDialog(VIRTUAL_PORT, 0, 0, transport=cart, pace=0)
+    clicks = 0
+    while d.hc.current != "done":
+        d.play()
+        wait_until(app, lambda: d.worker is None)
+        buttons = [d.answers.itemAt(i).widget() for i in range(d.answers.count())]
+        buttons[0].click()          # "Continue" / the first (happy) answer
+        clicks += 1
+    assert clicks == 6 and d.profile.dir_mode == "cc" and d.profile.echo == "ok"
+    assert "Done" in d.title.text() and "Voice mask in MSB” OFF" in d.text.text()
+    d.accept()
