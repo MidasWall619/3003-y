@@ -281,3 +281,20 @@ def test_sound_lab_wavetable_tab(app, tmp_path):
     assert d.b_add.isEnabled() and "24 frames" in d.info.text() and "16 source frames" in d.info.text()
     d._add()
     assert len(d.result_slots) == 24 and d.result_slots[0].group == "wt:wt"
+
+
+def test_rom_browser_dialog(app, tmp_path):
+    from tests.romgen import make_rom
+    rom, truth = make_rom(3, size=1 << 20)
+    p = tmp_path / "game.sfc"
+    p.write_bytes(rom)
+    s = Session()
+    d = SpcBrowserDialog(s, str(p), 0, _NullPlayer())
+    assert d.is_rom and d.table.rowCount() >= len(truth) * 0.7
+    assert d.table.item(0, 1).text().startswith("$")            # offsets shown for ROM finds
+    d.preview()
+    d._check_all(False)
+    for r in range(3):
+        d.table.item(r, 0).setCheckState(__import__("PySide6.QtCore").QtCore.Qt.Checked)
+    d._accept()
+    assert len(d.result_slots) == 3 and d.result_slots[0].name.startswith("game@")

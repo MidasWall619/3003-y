@@ -87,6 +87,23 @@ smpak upload kit.json               # auto-detects the cart's MIDI port
 | `--root 57` | MIDI note of the recording. Otherwise the WAV tag or pitch detection is used |
 | `--adsr a,d,sl,st` | per-sample volume envelope (0–127 each) |
 
+## Hardware check (run this once with the cart connected)
+
+Toolbar → **Hardware check…** walks through what the cart's docs leave open, one short test at a time, and
+asks what you heard: the two-way link, a normal note (falls back to the official memory layout if needed),
+engine voice reservation (tries both NRPN#4 byte conventions), grain switching, and echo (tries forcing echo
+writes). The answers become a cart profile that smpak applies automatically, plus the exact settings to use
+in the plug-in (*Voice mask in MSB*, *Force echo writes*).
+
+## Ripping from ROMs
+
+**Rip SPC / ROM…** (or drop a `.sfc`, `.smc` or zipped ROM on the window) scans the ROM for BRR samples
+directly — no SPC dump needed. It finds runs of well-formed BRR blocks across all 9 alignments, works out where
+each sample really starts, rejects code, graphics, text and hiss, and guesses loop points (the most seamless
+join) and pitch. Tested on game sound RAM (23/25 samples byte-exact) and on synthetic ROMs full of code,
+graphics tiles, text and noise (93% of hidden samples found, ~2 false finds per 3 MB). Loop points and pitch
+are guesses: audition and tune them. CLI: `smpak rom-info game.sfc`, `smpak rip-rom game.sfc --session s.json`.
+
 ## Sound Lab — using the SNES as an instrument, not a sampler
 
 Toolbar → **Sound Lab…** (or *Open in Sound Lab* on any slot). Everything is previewed through a software
@@ -118,7 +135,14 @@ hardware tricks before they touch the cart.
   plays and it mutates into grit. Bounded to that sample (never the directory or other samples). Can burst
   to full-scale noise — keep the volume down.
 
-The same tools are on the command line: `smpak grains`, `smpak stretch`, `smpak crush`, `smpak lab-preview`.
+**Wavetable**
+- Serum-style wavetable WAVs (the `clm` tag is read), untagged tables, or a folder of single-cycle WAVs become a
+  group of one-cycle looping slots — a 48-frame table fits in ~3.5 KB. In the plug-in, Scan *Manual* + Position
+  morphs through it. Every frame starts at the same, quietest phase so the coarse first BRR block costs almost
+  nothing (+7–16 dB cleaner).
+
+The same tools are on the command line: `smpak grains`, `smpak stretch`, `smpak crush`, `smpak wavetable`,
+`smpak lab-preview`.
 
 ## smpak Engine — the plug-in (VST3 / AU / standalone)
 
@@ -187,4 +211,4 @@ The protocol is documented, but a few firmware behaviours aren't:
 
 ## Tests
 
-`python3 -m pytest` runs 74 tests (plus 523 C++ engine checks): protocol encoding, a bit-exact BRR decoder fuzzed against an independent reference, the ripper against synthetic and real SPCs plus random-RAM fuzzing, tuning end to end, and uploads to a simulated cart with injected NAKs, dropped packets, corruption and WAITs, plus headless playtests of the app (import, rip, edit, swap, save/load, upload, cancel, audition pitch).
+`python3 -m pytest` runs 89 tests (plus 527 C++ engine checks): protocol encoding, a bit-exact BRR decoder fuzzed against an independent reference, the ripper against synthetic and real SPCs plus random-RAM fuzzing, tuning end to end, and uploads to a simulated cart with injected NAKs, dropped packets, corruption and WAITs, plus headless playtests of the app (import, rip, edit, swap, save/load, upload, cancel, audition pitch).

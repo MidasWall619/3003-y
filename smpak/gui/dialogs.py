@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QF
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton,
                                QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from .. import audio, brr, playback, spc
+from .. import audio, brr, playback, romrip, spc
 from ..session import Session, Slot
 from . import gm, theme
 from .widgets import WaveformView
@@ -351,18 +351,25 @@ class SpcBrowserDialog(QDialog):
         super().__init__(parent)
         self.session, self.path, self.player = session, path, player
         self.result_slots: list[Slot] = []
-        self.spc = spc.load(path)
         self.base = os.path.splitext(os.path.basename(path))[0]
+        self.is_rom = not path.lower().endswith(".spc")
         self.setWindowTitle(f"Rip samples — {os.path.basename(path)}")
         self.resize(860, 600)
         lay = QVBoxLayout(self)
-        t = self.spc.tags
-        title = QLabel(t.get("song") or self.base)
+        if self.is_rom:
+            self.rom, game = romrip.read_rom(path)
+            title = QLabel(game or self.base)
+            sub = (f"ROM · {len(self.rom) / 1048576:.1f} MB · samples found by scanning the ROM "
+                   "(loop points and pitch are guesses — check them by ear)")
+        else:
+            self.spc = spc.load(path)
+            t = self.spc.tags
+            title = QLabel(t.get("song") or self.base)
+            addr, guessed = self.spc.resolve_dir()
+            sub = " · ".join(x for x in (t.get("game"), t.get("artist")) if x)
+            sub += ("  ·  " if sub else "") + f"sample directory ${addr:04X}" + (" (found by scanning)" if guessed else "")
         title.setObjectName("title")
         lay.addWidget(title)
-        addr, guessed = self.spc.resolve_dir()
-        sub = " · ".join(x for x in (t.get("game"), t.get("artist")) if x)
-        sub += ("  ·  " if sub else "") + f"sample directory ${addr:04X}" + (" (found by scanning)" if guessed else "")
         s = QLabel(sub)
         s.setObjectName("dim")
         lay.addWidget(s)
@@ -415,15 +422,18 @@ class SpcBrowserDialog(QDialog):
         self.reload()
 
     def reload(self):
-        self.samples = spc.rip(self.spc, include_suspicious=self.show_all.isChecked())
+        if self.is_rom:
+            self.samples = romrip.scan(self.rom, include_doubtful=self.show_all.isChecked())
+        else:
+            self.samples = spc.rip(self.spc, include_suspicious=self.show_all.isChecked())
         self.table.blockSignals(True)
         self.table.setRowCount(len(self.samples))
         for r, smp in enumerate(self.samples):
             chk = QTableWidgetItem()
             chk.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
             chk.setCheckState(Qt.Unchecked if smp.suspicious else Qt.Checked)
-            vals = [str(smp.source_index), f"{smp.num_samples / 32:.0f} ms",
-                    f"blk {smp.loop_block}" if smp.looped else "one-shot",
+            vals = [f"${smp.offset:06X}" if self.is_rom else str(smp.source_index), f"{smp.num_samples / 32:.0f} ms",
+                    (f"blk {smp.loop_block}?" if self.is_rom else f"blk {smp.loop_block}") if smp.looped else "one-shot",
                     playback.note_name(smp.root) if smp.root is not None else "—",
                     f"{len(smp.brr):,}", "●" if smp.used_by_voice else "", smp.suspicious or ""]
             self.table.setItem(r, 0, chk)
@@ -483,9 +493,11 @@ class SpcBrowserDialog(QDialog):
         self.player.play(playback.render(smp.brr, smp.loop_block, root, root, secs), playback.NATIVE_RATE)
 
     def _accept(self):
+        kind = "rom" if self.is_rom else "spc"
+        tag = (lambda smp: f"@{smp.offset:06X}") if self.is_rom else (lambda smp: f"#{smp.source_index}")
         self.result_slots = [
-            Slot.make(slot, f"{self.base}#{smp.source_index}", smp.brr, smp.loop_block,
-                      smp.root if smp.root is not None else 60.0, source=f"spc:{self.base}:{smp.source_index}")
+            Slot.make(slot, f"{self.base}{tag(smp)}", smp.brr, smp.loop_block,
+                      smp.root if smp.root is not None else 60.0, source=f"{kind}:{self.base}:{tag(smp)[1:]}")
             for slot, smp in self.assignments()]
         self.accept()
 

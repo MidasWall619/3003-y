@@ -59,7 +59,7 @@ class MainWindow(QMainWindow):
         act("Save As…", self.save_as, QKeySequence.SaveAs)
         tb.addSeparator()
         act("Import WAV…", lambda: self.import_wav())
-        act("Rip SPC…", lambda: self.import_spc())
+        act("Rip SPC / ROM…", lambda: self.import_spc())
         tb.addSeparator()
         act("Sound Lab…", lambda: self.open_lab())
         act("Hardware check…", lambda: self.hardware_check())
@@ -514,14 +514,15 @@ class MainWindow(QMainWindow):
 
     def import_spc(self, path: str | None = None):
         if path is None:
-            path, _ = QFileDialog.getOpenFileName(self, "Rip SPC", self.settings.value("dir", ""), "SPC (*.spc)")
+            path, _ = QFileDialog.getOpenFileName(self, "Rip samples", self.settings.value("dir", ""),
+                                                  "SPC or SNES ROM (*.spc *.sfc *.smc *.fig *.swc *.zip)")
             if not path:
                 return
         self.settings.setValue("dir", os.path.dirname(path))
         try:
             dlg = SpcBrowserDialog(self.session, path, self._target_slot(), self.player, self)
-        except spc.SPCError as e:
-            QMessageBox.warning(self, "Can't read SPC", str(e))
+        except (spc.SPCError, ValueError, OSError) as e:
+            QMessageBox.warning(self, "Can't read that file", str(e))
             return
         if dlg.exec() and dlg.result_slots:
             for s in dlg.result_slots:
@@ -599,7 +600,7 @@ class MainWindow(QMainWindow):
         ext = os.path.splitext(path)[1].lower()
         if ext in (".wav", ".wave"):
             return self.import_wav(path)
-        if ext == ".spc":
+        if ext in (".spc", ".sfc", ".smc", ".fig", ".swc", ".zip"):
             return self.import_spc(path)
         if ext == ".json":
             return self.open_session(path)

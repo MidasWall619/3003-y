@@ -127,6 +127,41 @@ def cmd_add_spc(a):
     _print_plan(sess)
 
 
+def cmd_rom_info(a):
+    from . import romrip
+    data, title = romrip.read_rom(a.rom)
+    found = romrip.scan(data, include_doubtful=a.all)
+    print(f"{title or os.path.basename(a.rom)}  ({len(data) / 1048576:.1f} MB)")
+    print(f"{len(found)} samples found ({sum(len(s.brr) for s in found):,} bytes of BRR); loops/pitch are guesses")
+    print("  offset    bytes  len(ms)  loop       root      conf")
+    for s in found:
+        loop = f"blk {s.loop_block}?" if s.looped else "one-shot"
+        print(f"  ${s.offset:06X} {len(s.brr):6d} {s.num_samples / 32:8.1f}  {loop:9s}  {note_name(s.root):9s} {s.confidence:4.2f}"
+              + (f"   ? {s.suspicious}" if s.suspicious else ""))
+
+
+def cmd_rip_rom(a):
+    from . import romrip
+    data, title = romrip.read_rom(a.rom)
+    found = romrip.scan(data, include_doubtful=a.all)
+    os.makedirs(a.out, exist_ok=True)
+    base = os.path.splitext(os.path.basename(a.rom))[0]
+    for s in found:
+        audio.write_wav(os.path.join(a.out, f"{base}_{s.offset:06X}.wav"), s.pcm(loops=3 if s.looped else 0))
+    print(f"wrote {len(found)} WAV previews to {a.out}/")
+    if a.session:
+        sess = _load_session(a.session, create=True)
+        nxt = a.slot
+        for s in found:
+            slot = nxt if nxt is not None else sess.free_slot()
+            sess.put(Slot.make(slot, f"{base}@{s.offset:06X}", s.brr, s.loop_block, s.root if s.root else 60.0,
+                               source=f"rom:{base}:{s.offset:06X}"))
+            if nxt is not None:
+                nxt += 1
+        sess.save(a.session)
+        print(f"added {len(found)} samples to {a.session}")
+
+
 def cmd_new(a):
     if os.path.exists(a.session) and not a.force:
         raise SystemExit(f"{a.session} exists (use --force to overwrite)")
@@ -447,6 +482,19 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--include-silent", action="store_true")
     s.add_argument("--all", action="store_true", help="also rip doubtful directory entries")
     s.set_defaults(fn=cmd_rip)
+
+    s = sub.add_parser("rom-info", help="scan a SNES ROM (.sfc/.smc/.zip) for samples")
+    s.add_argument("rom")
+    s.add_argument("--all", action="store_true", help="also list doubtful finds")
+    s.set_defaults(fn=cmd_rom_info)
+
+    s = sub.add_parser("rip-rom", help="extract samples found in a SNES ROM to WAVs (and optionally a session)")
+    s.add_argument("rom")
+    s.add_argument("-o", "--out", default="ripped")
+    s.add_argument("--session")
+    s.add_argument("--slot", type=int)
+    s.add_argument("--all", action="store_true")
+    s.set_defaults(fn=cmd_rip_rom)
 
     s = sub.add_parser("new", help="create an empty session file")
     s.add_argument("session")
